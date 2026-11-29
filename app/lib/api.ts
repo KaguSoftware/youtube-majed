@@ -3,14 +3,14 @@
  * crosses a process boundary). The browser calls the worker on this computer
  * directly (lib/worker-url.ts).
  */
-import { Brief, CastId, CastMember, Comment, FactCheckOutput, LoopMapOutput, MasterOptionsOutput, MixResult, NarrationFile, PickFile, PipelineState, ReelCutFile, ReelRecord, RenderRecord, ReviewRound, SceneFile, StepName, StoryboardFile, VarietyFile, VarietyReport } from "@studio/schema";
+import { Brief, CastId, CastMember, Comment, FactCheckOutput, FxPreset, LoopMapOutput, MasterOptionsOutput, MixResult, NarrationFile, OutlineFile, PickFile, PromptEntry, PipelineState, ReelCutFile, ReelRecord, RenderRecord, ReviewRound, SceneFile, StepName, StoryboardFile, VarietyFile, VarietyReport } from "@studio/schema";
 import { z } from "zod";
 import { WORKER_URL } from "./worker-url";
 
 export const Job = z.object({
   id: z.string(),
   project: z.string(),
-  kind: z.enum(["options", "write", "review", "fix", "rewrite", "storyboard", "voice", "mix", "render", "export", "edit", "rollback", "regenerate", "beat", "fixscenes", "reelcut", "reelexport", "customshot"]),
+  kind: z.enum(["options", "write", "review", "fix", "rewrite", "storyboard", "voice", "mix", "render", "export", "edit", "rollback", "regenerate", "beat", "fixscenes", "reelcut", "reelexport", "customshot", "import", "revise", "revisescenes", "promptapply"]),
   label: z.string(),
   status: z.enum(["queued", "waiting", "running", "done", "failed", "cancelled"]),
   createdAt: z.number(),
@@ -42,6 +42,9 @@ export const ProjectDetail = ProjectSummary.extend({
   options: MasterOptionsOutput.nullable(),
   pick: PickFile.nullable(),
   loopmap: LoopMapOutput.nullable(),
+  /** Majed's own script: the section titles derived from it (instead of a loop map), and the text as he pasted it */
+  outline: OutlineFile.nullable(),
+  source: z.string().nullable(),
   narration: NarrationFile.nullable(),
   comments: z.array(Comment),
   history: z.array(ReviewRound),
@@ -51,6 +54,10 @@ export const ProjectDetail = ProjectSummary.extend({
   jobs: z.array(Job),
 });
 export type ProjectDetail = z.infer<typeof ProjectDetail>;
+
+/** The prompt box: recent instructions, newest first; an open proposal says what accepting it will redo. */
+export const PromptsState = z.object({ entries: z.array(PromptEntry.extend({ impact: z.string() })) });
+export type PromptsEntry = z.infer<typeof PromptsState>["entries"][number];
 
 export class WorkerError extends Error {
   constructor(
@@ -111,23 +118,40 @@ export const VoiceState = z.object({
     .object({
       engine: z.object({ name: z.string(), revision: z.string(), device: z.string() }),
       reference: z.string(),
+      /** the voice this track was made with, and whether another one is picked until the voice runs again */
+      voiceId: z.string(),
+      voicesChanged: z.boolean(),
       track: z.object({ file: z.string(), duration: z.number(), loudness: z.object({ integratedLufs: z.number(), truePeakDbtp: z.number(), targetLufs: z.number() }) }),
       lines: z.array(
         z.object({
           id: z.string(),
           text: z.string(),
+          /** read by a stock voice: energy sets the pace, a retake barely changes it */
+          stock: z.boolean(),
           energy: z.number(),
           offset: z.number(),
           duration: z.number(),
           file: z.string(),
           quality: z.object({ status: z.enum(["ok", "warn", "fail"]), wer: z.number(), heard: z.string(), issues: z.array(z.string()), attempts: z.number() }),
           retake: z.object({ seed: z.number().optional(), energy: z.number().optional() }).nullable(),
+          /** the whole-line voice effect, and how many single words carry one (set in the editor) */
+          fx: FxPreset.nullable(),
+          wordFx: z.number(),
         }),
       ),
     })
     .nullable(),
 });
 export type VoiceState = z.infer<typeof VoiceState>;
+
+/** The narrators on offer on this computer (worker/src/voices-api.ts). */
+export const VoiceOption = z.object({ id: z.string(), kind: z.enum(["builtin", "stock"]), label: z.string(), detail: z.string(), note: z.string().optional() });
+export type VoiceOption = z.infer<typeof VoiceOption>;
+export const VoicesList = z.object({ voices: z.array(VoiceOption) });
+/** The voice picked for the project, and the one the track was read with (null: not voiced yet). */
+export const VoiceChoice = z.object({ picked: z.string(), voiced: z.string().nullable() });
+export type VoiceChoice = z.infer<typeof VoiceChoice>;
+export const VoicePreview = z.object({ file: z.string(), text: z.string(), duration: z.number() });
 
 export const StoryboardState = z.object({ storyboard: StoryboardFile.nullable() });
 export const ScenesState = z.object({ scenes: SceneFile.nullable() });

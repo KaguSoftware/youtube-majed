@@ -55,3 +55,24 @@ describe("validateProject with a voice", () => {
     if (!r.ok) expect(r.errors[0]).toContain('line "L1.1" (Scene S1) has not been voiced');
   });
 });
+
+describe("voice ids", () => {
+  it("accepts the three kinds of voice and refuses paths", async () => {
+    const { VoiceId } = await import("./voice");
+    for (const ok of ["builtin", "kokoro:af_heart", "clip:majed-reference.wav", "clip:ref cand 43.7.wav"]) expect(VoiceId.safeParse(ok).success, ok).toBe(true);
+    for (const bad of ["kokoro:../x", "clip:../x.wav", "clip:a/b.wav", "clip:x.mp3", "kokoro:zz_x", "Builtin", ""]) expect(VoiceId.safeParse(bad).success, bad).toBe(false);
+  });
+
+  it("knows the voice of a track, old files included", async () => {
+    const { voiceIdOf } = await import("./voice");
+    expect(voiceIdOf({ reference: { file: "builtin:ResembleAI/chatterbox@5bb1f6ee/conds.pt", sha256: "0" } })).toBe("builtin");
+    expect(voiceIdOf({ reference: { file: "assets/voices/majed-reference.wav", sha256: "0" } })).toBe("clip:majed-reference.wav");
+    expect(voiceIdOf({ reference: { file: "kokoro:hexgrad/Kokoro-82M@f3ff3571/voices/af_heart.pt", sha256: "0", voice: "kokoro:af_heart" } })).toBe("kokoro:af_heart");
+  });
+
+  it("accepts a stock-voice track, and a track made on an NVIDIA GPU", () => {
+    const v = voice({ engine: { name: "kokoro", revision: "r", device: "cpu" }, reference: { file: "kokoro:x/voices/af_heart.pt", sha256: "0", voice: "kokoro:af_heart" }, lines: [voiceLine({ settings: { speed: 1.05 } })] });
+    expect(VoiceFile.safeParse(v).success).toBe(true);
+    expect(VoiceFile.safeParse(voice({ engine: { name: "original", revision: "r", device: "cuda" } })).success).toBe(true);
+  });
+});

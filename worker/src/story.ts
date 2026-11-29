@@ -14,14 +14,18 @@ import {
   MasterOptionsOutput,
   NARRATIVES,
   NarrationFile,
+  OutlineFile,
   PickFile,
+  FORMAT_MINUTES,
+  countWords,
   StepsFile,
   type LoopMapOutput as LoopMap,
   type NarrativeId,
   type StepName,
 } from "@studio/schema";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { checkLoopMap } from "@studio/story";
 import { callStep, type StepOutput } from "./call";
 import { typicalDurationMs } from "./usage";
@@ -48,6 +52,11 @@ export const readPick = (id: string) => readJson(storyPaths(id).pick, PickFile);
 export const readLoopMap = (id: string) => readJson(storyPaths(id).loopmap, LoopMapOutput);
 export const readNarration = (id: string) => readJson(storyPaths(id).narration, NarrationFile);
 export const readComments = (id: string) => readJson(storyPaths(id).comments, CommentsFile) ?? { version: 1 as const, comments: [] };
+export const readOutline = (id: string) => readJson(storyPaths(id).outline, OutlineFile);
+/** The script Majed pasted, exactly as written (undefined for a story Claude writes). */
+export const readSource = (id: string) => (existsSync(storyPaths(id).source) ? readFileSync(storyPaths(id).source, "utf8") : undefined);
+/** The video's working title: the picked master loop's, the one derived from Majed's own script, else the sentence. */
+export const storyTitle = (id: string, brief?: Brief) => readPick(id)?.option.title ?? readOutline(id)?.title ?? brief?.sentence;
 export const readSteps = (id: string) => readJson(storyPaths(id).steps, StepsFile) ?? { version: 1 as const, done: {} };
 
 export function listProjects(): string[] {
@@ -92,7 +101,38 @@ async function once<S extends StepName>(
 
 // ---------------------------------------------------------------- 1. brief
 
-export type NewBrief = { sentence: string; narrative: NarrativeId; format: "youtube" | "reel"; minutes: number; wpm?: number; factual?: boolean; notes?: string; id?: string };
+export type NewBrief = {
+  sentence?: string;
+  narrative: NarrativeId;
+  format: "youtube" | "reel";
+  /** ignored for "mine": the length is the script's own, at the speaking rate */
+  minutes?: number;
+  wpm?: number;
+  factual?: boolean;
+  notes?: string;
+  id?: string;
+  /** "mine": Majed's own script, kept word for word (story/source.txt) */
+  origin?: "claude" | "mine";
+  script?: string;
+};
+
+/** The first sentence of a script, as a stand-in premise for a brief that came with its own script. */
+function firstSentence(script: string): string {
+  const flat = script.replace(/\s+/g, " ").trim();
+  const m = /^(.{8,}?[.!?…])(\s|$)/.exec(flat);
+  const s = (m?.[1] ?? flat).slice(0, 300);
+  return s.length >= 8 ? s : flat.slice(0, 300);
+}
+
+/** How long a script runs at a speaking rate, in minutes (one decimal), and whether that fits the format. */
+export function scriptMinutes(script: string, wpm: number, format: "youtube" | "reel"): { words: number; minutes: number; fits: string | null } {
+  const words = countWords(script);
+  // two decimals, so the brief's word budget is the script's own length
+  const minutes = Math.round((words / wpm) * 100) / 100;
+  const { min, max } = FORMAT_MINUTES[format];
+  const fits = minutes < min || minutes > max ? `your script is ${words} words, about ${minutes} minutes at ${wpm} words a minute; a ${format === "reel" ? "Reel" : "YouTube story"} is ${min}–${max} minutes` : null;
+  return { words, minutes, fits };
+}
 
 function slug(sentence: string): string {
   const words = sentence.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w && !["a", "an", "the", "of", "and", "to", "in", "on", "who", "that", "his", "her"].includes(w));
@@ -100,22 +140,39 @@ function slug(sentence: string): string {
 }
 
 export function createProject(input: NewBrief): Brief {
-  let id = input.id ?? slug(input.sentence);
-  if (!input.id) for (let n = 2; existsSync(storyPaths(id).dir); n++) id = `${slug(input.sentence)}-${n}`;
+  const mine = input.origin === "mine";
+  const script = mine ? (input.script ?? "").replace(/\r\n?/g, "\n") : "";
+  if (mine && countWords(script) < 8) throw new StoryError("paste the script: at least a few lines of it");
+  const wpm = input.wpm ?? DEFAULT_WPM;
+  const sentence = input.sentence?.trim() || (mine ? firstSentence(script) : "");
+  let minutes = input.minutes ?? 0;
+  if (mine) {
+    const m = scriptMinutes(script, wpm, input.format);
+    if (m.fits) throw new StoryError(m.fits);
+    minutes = m.minutes;
+  }
+  let id = input.id ?? slug(sentence);
+  if (!input.id) for (let n = 2; existsSync(storyPaths(id).dir); n++) id = `${slug(sentence)}-${n}`;
   else if (existsSync(storyPaths(id).brief)) throw new StoryError(`project "${id}" already exists`);
   const r = Brief.safeParse({
     version: 1,
     id,
-    sentence: input.sentence,
+    sentence,
     narrative: input.narrative,
     factual: input.factual ?? NARRATIVES[input.narrative]?.factual ?? false,
     format: input.format,
-    minutes: input.minutes,
-    wpm: input.wpm ?? DEFAULT_WPM,
+    minutes,
+    wpm,
     notes: input.notes ?? "",
+    origin: mine ? "mine" : "claude",
     createdAt: now(),
   });
   if (!r.success) throw new StoryError(`the brief is not valid:\n  - ${r.error.issues.map((i) => `${i.path.join(".") || "brief"}: ${i.message}`).join("\n  - ")}`);
+  if (mine) {
+    // his words, byte for byte: the import step is checked against this file
+    mkdirSync(dirname(storyPaths(id).source), { recursive: true });
+    writeFileSync(storyPaths(id).source, script);
+  }
   writeJson(storyPaths(id).brief, r.data);
   return r.data;
 }

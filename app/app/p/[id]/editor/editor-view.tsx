@@ -4,6 +4,7 @@ import type { EditOpIn, Scene, SceneOptions } from "@studio/schema";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { JobError, JobProgress } from "@/components/job-progress";
+import { PromptBox } from "@/components/prompt-box";
 import { JobBar } from "@/components/step-head";
 import { StatusMark } from "@/components/status";
 import { button } from "@/components/ui";
@@ -236,6 +237,8 @@ export function EditorView({ initial }: { initial: ProjectDetail }) {
 
   const t = state?.timeline;
   const fps = t?.fps ?? 30;
+  // the prompt box works on the selected scene, or the scene of the selected line
+  const selectedSceneIds = selection?.kind === "scene" ? [selection.id] : selection?.kind === "line" ? (t?.scenes.filter((x) => x.lineIds.includes(selection.id)).map((x) => x.id) ?? []) : [];
   const lineAtPlayhead = t ? lineAt(t.lines, frame / fps) : undefined;
   const playheadWord = useCallback(() => {
     if (!t) return undefined;
@@ -378,7 +381,7 @@ export function EditorView({ initial }: { initial: ProjectDetail }) {
       </div>
 
       <JobBar live={busy || Boolean(error) || Boolean(landed) || Boolean(jobWord)}>
-        <JobProgress jobs={active} onCancel={(j) => void call(`/jobs/${j.id}/cancel`, JobResponse, { body: {} }).catch(() => {})} />
+        <JobProgress jobs={active.filter((j) => j.kind !== "revisescenes" && j.kind !== "promptapply")} onCancel={(j) => void call(`/jobs/${j.id}/cancel`, JobResponse, { body: {} }).catch(() => {})} />
         {!busy && <JobError job={lastFinished} />}
         {error && (
           <p role="alert" className="flex items-start justify-between gap-4 text-sm text-danger">
@@ -434,6 +437,24 @@ export function EditorView({ initial }: { initial: ProjectDetail }) {
                   : ""}
             </p>
           </div>
+          {t && (
+            <div className="mt-8 max-w-3xl">
+              <PromptBox
+                projectId={id}
+                scope="scenes"
+                focus={selectedSceneIds}
+                onClearFocus={() => select(null)}
+                jobs={active}
+                finishedId={lastFinished?.id}
+                onChanged={async () => void (await load())}
+                onJump={(ids) => {
+                  const sc = t.scenes.find((x) => x.id === ids[0]);
+                  if (sc) select({ kind: "scene", id: sc.id }, sc.start);
+                }}
+                examples="“Make this scene bigger”, “more close-ups in the reveal”, “calmer camera in loop 1”"
+              />
+            </div>
+          )}
         </section>
 
         {/* ---- the inspector */}

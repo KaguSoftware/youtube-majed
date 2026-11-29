@@ -28,6 +28,9 @@ const SKILL: Record<StepName, string> = {
   fixscenes: "edit-scenes",
   reelcut: "reel-cut",
   customshot: "custom-shot",
+  import: "write-story",
+  revise: "write-story",
+  revisescenes: "edit-scenes",
 };
 
 export type StepOutput<S extends StepName> = z.output<(typeof STEP_OUTPUTS)[S]>;

@@ -43,15 +43,22 @@ class LineIn(BaseModel):
     maxAttempts: int = Field(default=3, ge=1, le=6)
 
 
+class TrackFx(BaseModel):
+    preset: str
+    word: int | None = None
+
+
 class TrackLine(BaseModel):
     id: str
     key: str
+    # voice effects on the whole line or one word (track.assemble applies them), from audio/fx.json
+    fx: list[TrackFx] | None = None
 
 
 class MasterIn(BaseModel):
     outDir: str
     lines: list[TrackLine] = Field(min_length=1)
-    reference: str | None = None
+    reference: str | None = None  # a voice id (builtin, clip:<file>.wav, kokoro:<name>) or a recording's path
 
 
 def _safe_dir(p: str) -> Path:
@@ -94,7 +101,7 @@ def create_app(engine: str, device: str) -> FastAPI:
         assert studio is not None
         try:
             with busy:
-                return studio.track(_safe_dir(req.outDir), [l.model_dump() for l in req.lines], req.reference)
+                return studio.track(_safe_dir(req.outDir), [l.model_dump(exclude_none=True) for l in req.lines], req.reference)
         except FileNotFoundError as e:
             raise HTTPException(400, f"missing take: {e}") from e
 

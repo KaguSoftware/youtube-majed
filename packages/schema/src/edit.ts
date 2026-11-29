@@ -199,6 +199,13 @@ export const FixScenesOutput = z.strictObject({
 });
 export type FixScenesOutput = z.infer<typeof FixScenesOutput>;
 
+/** The prompt box on the scenes ("more close-ups in loop 2", "make scene 4 bigger"): only the scenes that change, same ids, same lines. */
+export const ReviseScenesOutput = z.strictObject({
+  scenes: z.array(z.strictObject({ sceneId: z.string().regex(/^S\d+$/), scene: DraftScene })).min(1).max(80).describe("Only the scenes you change, each with its sceneId and its own lineIds, unchanged"),
+  note: z.string().min(1).describe("One or two sentences on what you changed and where"),
+});
+export type ReviseScenesOutput = z.infer<typeof ReviseScenesOutput>;
+
 /** What the regenerate step leaves for the editor: options already validated and mapped, as ready-to-commit operations. */
 export const SceneOptions = z.strictObject({
   version: z.literal(1),

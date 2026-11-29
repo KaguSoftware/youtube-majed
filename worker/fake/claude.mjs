@@ -20,6 +20,8 @@
  *   break         that broken rewrite every time
  *   messy         storyboard drafts with a misspelt id ("sneek"), an id with no match ("teleport"),
  *                 a skipped line, a held prop with no hand and repeated cameras (repair runs answer cleanly)
+ *   reword-once   the import step changes one word of Majed's script, then copies it exactly on the retry
+ *   reword        the import step always changes a word
  *   FAKE_CLAUDE_SHOT=<flaw> picks what the custom-shot step writes: ok (default), imports, types, crash, blank, hang, imports-once
  * FAKE_CLAUDE_FAIL_STEP=<step> makes only that step answer with the usage-limit error.
  * FAKE_CLAUDE_LOG=<file> appends {argv, cwd, env keys, step, input} per call, for tests.
@@ -302,7 +304,47 @@ ${body}
   return { title: `Custom shot for ${input.scene.id}`, idea: `A ${input.moment.why} shot that lights up on ${cue}, which the library cannot time to a word.`, timing: [{ at: cue, does: "the light comes up" }], source };
 }
 
-const builders = { options, loopmap, narration, rewrite, "fact-check": factcheck, critic, cast, storyboard, regenerate, beat, fixscenes, "reel-cut": reelCut, "custom-shot": customShot };
+// --- import: Majed's own script, split at sentence ends (then at commas when long), four lines a section
+function importScript() {
+  const sentences = input.script.replace(/\s+/g, " ").trim().split(/(?<=[.!?…])\s+/);
+  const lines = sentences.flatMap((t) => {
+    const words = t.split(" ");
+    if (words.length <= 18) return [t];
+    const cut = t.indexOf(", ", Math.floor(t.length / 3));
+    return cut > 0 ? [t.slice(0, cut + 1), t.slice(cut + 2)] : [t];
+  });
+  if (mode === "reword" || (mode === "reword-once" && !isRetry)) lines[0] = lines[0].replace(/\b(\w+)\b/, "So");
+  const loops = [];
+  for (let i = 0; i < lines.length; i += 4) {
+    const chunk = lines.slice(i, i + 4);
+    loops.push({
+      title: `Part ${loops.length + 1}`,
+      question: chunk.find((t) => t.endsWith("?")) ?? "",
+      lines: chunk.map((text, j) => ({ text, energy: text.endsWith("!") ? 5 : 3, delivery: "storyteller", beats: text.endsWith("?") ? ["question"] : j === chunk.length - 1 && i + 4 < lines.length ? ["rehook"] : [] })),
+    });
+  }
+  return { title: sentences[0].split(" ").slice(0, 5).join(" ").replace(/[.!?…,]$/, ""), loops };
+}
+
+// --- revise: the first line in focus (or the first unlocked line) gets sharper, a line is added after it, and a later line goes
+function revise() {
+  const lines = input.narration.loops.flatMap((l) => l.lines);
+  const open = lines.filter((l) => !l.locked && (!input.focus.length || input.focus.includes(l.id)));
+  const first = open[0];
+  const changes = [{ kind: "change", line: first.id, text: `${first.text.replace(/[.!?]$/, "")}, and the air goes cold.`, energy: Math.min(5, first.energy + 1), delivery: "tense, slower", beats: first.beats }];
+  if (!input.focus.length || input.focus.length > 1) changes.push({ kind: "add", line: first.id, text: "Nobody moves.", energy: 2, delivery: "hushed", beats: ["turn"] });
+  const last = open.length > 2 ? open[open.length - 1] : null;
+  if (last && !input.focus.length) changes.push({ kind: "remove", line: last.id, text: "", energy: last.energy, delivery: last.delivery, beats: [] });
+  return { changes, note: `Made ${first.id} tenser${changes.length > 1 ? ", added a beat after it" : ""}${last && !input.focus.length ? ` and cut ${last.id}` : ""}: ${input.direction}`.slice(0, 300) };
+}
+
+// --- revisescenes: the scenes in focus (or the first two) get a stronger camera and a shocked face
+function revisescenes() {
+  const pick = input.focus.length ? input.scenes.filter((s) => input.focus.includes(s.id)) : input.scenes.slice(0, 2);
+  return { scenes: pick.map((s, k) => ({ sceneId: s.id, scene: draftOf(s, k) })), note: `Pushed ${pick.map((s) => s.id).join(" and ")} harder: ${input.direction}`.slice(0, 300) };
+}
+
+const builders = { options, loopmap, narration, rewrite, "fact-check": factcheck, critic, cast, storyboard, regenerate, beat, fixscenes, "reel-cut": reelCut, "custom-shot": customShot, import: importScript, revise, revisescenes };
 
 // --- behaviour
 

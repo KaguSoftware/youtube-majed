@@ -11,7 +11,7 @@
  * zod.
  */
 import { projectPaths, projectsDir, readJson, readVoice, storyPaths, storyboardPaths, writeJson } from "@studio/project";
-import { CastId, CastMember, FactCheckOutput, Format, MixResult, NarrativeId, SceneFile, budgetOf } from "@studio/schema";
+import { CastId, CastMember, FactCheckOutput, Format, FxPreset, MixResult, NarrativeId, SceneFile, budgetOf, voiceIdOf } from "@studio/schema";
 import { pathToFileURL } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -19,16 +19,19 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { z } from "zod";
 import { JobQueue, type JobKind, type Runner } from "./queue";
 import { check, decide, fix, lock, readHistory, review, rewrite, saveNarration, unlock } from "./review";
-import { StoryError, createProject, generateOptions, listProjects, pickOption, readBrief, readComments, readLoopMap, readNarration, readOptions, readPick, readSteps, writeStory } from "./story";
+import { StoryError, createProject, generateOptions, listProjects, pickOption, readBrief, readComments, readLoopMap, readNarration, readOptions, readOutline, readPick, readSource, readSteps, storyTitle, writeStory } from "./story";
+import { importScript } from "./own-script";
+import { acceptPrompt, applyPromptJob, impactOf, readPrompts, rejectPrompt, reviseScenes, reviseScript, scriptMode } from "./prompts";
 import { byStep, readUsage, totals } from "./usage";
 import { readScenes, readStoryboard, storyboard } from "./storyboard";
 import { runMixAsync } from "./mix";
-import { pipelineOf } from "./pipeline";
+import { pipelineOf, voiceChanged } from "./pipeline";
 import { exportVideo, readExportRecord, readPreviewRecord, renderPaths, renderPreview } from "./render";
 import { voiceProject } from "./voice-run";
 import { editRoutes, editRunners } from "./edit-api";
 import { reelRoutes, reelRunners } from "./reel-api";
 import { varietyRoutes } from "./variety-api";
+import { voiceRoutes } from "./voices-api";
 import { shotRoutes, shotRunners } from "./custom-shots-api";
 import { editorRequest } from "./editor-api";
 import { guard } from "./access";
@@ -43,10 +46,28 @@ const listeners = new Set<ServerResponse>();
 const runners: Record<JobKind, Runner> = {
   options: (j, o) => generateOptions(j.project, { ...o, force: Boolean(j.args.force) }),
   write: (j, o) => writeStory(j.project, { ...o, force: Boolean(j.args.force) }),
+  import: async (j, o) => {
+    const n = await importScript(j.project, { ...o, force: Boolean(j.args.force) });
+    return { loops: n.loops.length, lines: n.loops.reduce((s, l) => s + l.lines.length, 0) };
+  },
+  // ---- the prompt box (src/prompts.ts): a proposal, then the edit-engine half of accepting it
+  revise: async (j, o) => {
+    const args = z.object({ direction: z.string(), focus: z.array(z.string()).default([]) }).parse(j.args);
+    return { n: (await reviseScript(j.project, args.direction, args.focus, o)).n };
+  },
+  revisescenes: async (j, o) => {
+    const args = z.object({ direction: z.string(), focus: z.array(z.string()).default([]) }).parse(j.args);
+    return { n: (await reviseScenes(j.project, args.direction, args.focus, o)).n };
+  },
+  promptapply: async (j, o) => {
+    const args = z.object({ n: z.int(), items: z.array(z.string()).optional() }).parse(j.args);
+    const r = await applyPromptJob(j.project, args.n, args.items, { signal: o.signal, report: o.report });
+    return { n: r.entry.n, status: r.entry.status, version: r.version, result: r.entry.result };
+  },
   review: async (j, o) => {
     const r = await review(j.project, { ...o, force: Boolean(j.args.force) });
-    // a failed review sends only the flagged lines back to be rewritten
-    if (!r.round.passed && r.flagged.length && j.args.fix !== false) await fix(j.project, o);
+    // a failed review sends only the flagged lines back to be rewritten (never on its own for Majed's own script: there it is asked for)
+    if (!r.round.passed && r.flagged.length && j.args.fix !== false && readBrief(j.project).origin !== "mine") await fix(j.project, o);
     return r.round;
   },
   fix: (j, o) => fix(j.project, o),
@@ -59,6 +80,8 @@ const runners: Record<JobKind, Runner> = {
       ...(line ? { line } : {}),
       ...(typeof j.args.seed === "number" ? { seed: j.args.seed } : {}),
       ...(typeof j.args.energy === "number" ? { energy: j.args.energy } : {}),
+      ...(j.args.keepSeed === true ? { keepSeed: true } : {}),
+      ...(typeof j.args.fx === "string" ? { fx: z.union([FxPreset, z.literal("none")]).parse(j.args.fx) } : {}),
       onLine: ({ i, total, line: id }) => o.report({ label: "Voicing the script", done: i, total, detail: i < total ? `line ${i + 1} of ${total} (${id})` : "building the narration track" }),
     });
     const { voice: _voice, ...summary } = s;
@@ -101,7 +124,7 @@ async function projectSummary(id: string) {
   const n = readNarration(id);
   const pick = readPick(id);
   const pipeline = await pipelineOf(id, queue.list(40, id));
-  return { id, brief, state: projectState(id), title: pick?.option.title ?? null, lockedAt: n?.lockedAt ?? null, updatedAt: n?.updatedAt ?? pick?.pickedAt ?? brief.createdAt, budget: budgetOf(brief), wpm: brief.wpm, pipeline };
+  return { id, brief, state: projectState(id), title: storyTitle(id) ?? null, lockedAt: n?.lockedAt ?? null, updatedAt: n?.updatedAt ?? pick?.pickedAt ?? brief.createdAt, budget: budgetOf(brief), wpm: brief.wpm, pipeline };
 }
 
 async function projectDetail(id: string) {
@@ -113,15 +136,34 @@ async function projectDetail(id: string) {
     options: readOptions(id) ?? null,
     pick: readPick(id) ?? null,
     loopmap,
+    /** Majed's own script: the section titles derived from it (instead of a loop map), and the text as he pasted it */
+    outline: readOutline(id) ?? null,
+    source: readSource(id) ?? null,
     narration,
     comments: readComments(id).comments,
     history: readHistory(id).rounds,
     factcheck: readJson(join(storyPaths(id).reviewDir, "factcheck.json"), FactCheckOutput) ?? null,
-    check: loopmap && narration ? check(id) : null,
+    check: narration ? safeCheck(id) : null,
     steps: readSteps(id).done,
     usage: { total: totals(usage), byStep: byStep(usage) },
     jobs: queue.list(10, id),
   };
+}
+
+/** The checks, or null while the plan they need is missing (a pick still being written). */
+function safeCheck(id: string) {
+  try {
+    return check(id);
+  } catch (e) {
+    if (e instanceof StoryError) return null;
+    throw e;
+  }
+}
+
+/** The prompt box's state: recent instructions (newest first), and for an open proposal what accepting would redo. */
+function promptsState(id: string) {
+  const entries = readPrompts(id).entries.slice(-12).reverse();
+  return { entries: entries.map((e) => ({ ...e, impact: e.status === "proposed" ? impactOf(id, e) : "" })) };
 }
 
 // ---------------------------------------------------------------- http
@@ -149,8 +191,17 @@ function voiceState(id: string) {
     voice: {
       engine: v.data.engine,
       reference: v.data.reference.file,
+      /** the voice this track was made with, and whether another one is picked until the voice runs again */
+      voiceId: voiceIdOf(v.data),
+      voicesChanged: voiceChanged(id, v.data),
       track: v.data.track,
-      lines: v.data.lines.map((l) => ({ id: l.id, text: l.text, energy: l.energy, offset: l.offset, duration: l.duration, file: l.file, quality: l.quality, retake: overrides[l.id] ?? null })),
+      lines: v.data.lines.map((l) => ({
+        id: l.id, text: l.text, energy: l.energy,
+        /** read by a Kokoro stock voice: energy sets the pace, and a retake barely changes the line */
+        stock: v.data.engine.name === "kokoro", offset: l.offset, duration: l.duration, file: l.file, quality: l.quality, retake: overrides[l.id] ?? null,
+        fx: l.fx?.effects.find((e) => e.word === undefined)?.preset ?? null,
+        wordFx: l.fx?.effects.filter((e) => e.word !== undefined).length ?? 0,
+      })),
     },
   };
 }
@@ -187,10 +238,14 @@ function send(res: ServerResponse, status: number, data: unknown) {
 }
 
 const NewProject = z.strictObject({
-  sentence: z.string().trim().min(8),
+  /** with origin "mine" it may be left out: the script's first sentence stands in */
+  sentence: z.string().trim().min(8).optional(),
   narrative: NarrativeId,
   format: Format,
-  minutes: z.number().positive(),
+  /** with origin "mine" the length is the script's own */
+  minutes: z.number().positive().optional(),
+  origin: z.enum(["claude", "mine"]).default("claude"),
+  script: z.string().max(200_000).optional(),
   wpm: z.number().min(100).max(240).optional(),
   factual: z.boolean().optional(),
   notes: z.string().max(2000).optional(),
@@ -207,8 +262,9 @@ const routes: Route[] = [
     /^\/projects$/,
     async (req) => {
       const b = await body(req, NewProject);
+      if (b.origin === "claude" && (!b.sentence || !b.minutes)) throw new HttpError(400, "a story Claude writes needs the sentence and the length");
       const brief = createProject(b);
-      const job = enqueue(brief.id, "options", `master loop options for ${brief.id}`);
+      const job = brief.origin === "mine" ? enqueue(brief.id, "import", `lay out the script of ${brief.id}`) : enqueue(brief.id, "options", `master loop options for ${brief.id}`);
       return { brief, job };
     },
   ],
@@ -220,6 +276,43 @@ const routes: Route[] = [
     async (req, _s, [id]) => {
       const { force } = await body(req, Force);
       return { job: enqueue(id!, "options", `master loop options for ${id}`, { force: Boolean(force) }) };
+    },
+  ],
+  [
+    "POST",
+    /^\/projects\/([\w-]+)\/import$/,
+    async (req, _s, [id]) => {
+      const { force } = await body(req, Force);
+      if (readBrief(id!).origin !== "mine") throw new StoryError("only a project made from your own script can be laid out again");
+      notLocked(id!);
+      return { job: enqueue(id!, "import", `lay out the script of ${id}`, { force: Boolean(force) }) };
+    },
+  ],
+  // ---- the prompt box (src/prompts.ts)
+  ["GET", /^\/projects\/([\w-]+)\/prompts$/, (_q, _s, [id]) => promptsState(id!)],
+  [
+    "POST",
+    /^\/projects\/([\w-]+)\/prompts$/,
+    async (req, _s, [id]) => {
+      const { scope, direction, focus } = await body(req, z.strictObject({ scope: z.enum(["script", "scenes"]), direction: z.string().trim().min(3).max(1000), focus: z.array(z.string()).max(200).default([]) }));
+      readBrief(id!);
+      if (scope === "script") {
+        if (!readNarration(id!)) throw new StoryError("there is no script yet");
+        scriptMode(id!); // fails early when the plan is missing
+      } else if (!existsSync(storyboardPaths(id!).scenes)) throw new StoryError("plan the storyboard first");
+      const short = direction.length > 60 ? `${direction.slice(0, 59)}…` : direction;
+      return { job: enqueue(id!, scope === "script" ? "revise" : "revisescenes", `“${short}”`, { direction, focus }) };
+    },
+  ],
+  [
+    "POST",
+    /^\/projects\/([\w-]+)\/prompts\/(\d+)\/(accept|reject)$/,
+    async (req, _s, [id, n, what]) => {
+      const { items } = await body(req, z.strictObject({ items: z.array(z.string()).min(1).optional() }));
+      if (what === "reject") return { entry: rejectPrompt(id!, Number(n), items) };
+      const r = acceptPrompt(id!, Number(n), items);
+      if (!r.needsJob) return { entry: r.entry };
+      return { entry: r.entry, job: enqueue(id!, "promptapply", `accept instruction #${n}`, { n: Number(n), ...(items ? { items } : {}) }) };
     },
   ],
   [
@@ -290,9 +383,14 @@ const routes: Route[] = [
     "POST",
     /^\/projects\/([\w-]+)\/voice$/,
     async (req, _s, [id]) => {
-      const b = await body(req, z.strictObject({ line: z.string().optional(), seed: z.int().optional(), energy: z.int().min(1).max(5).optional() }));
+      // {line}: a retake (new seed). {line, energy}: the same take at another energy. {line, fx}: a voice effect on the line.
+      const b = await body(req, z.strictObject({ line: z.string().optional(), seed: z.int().optional(), energy: z.int().min(1).max(5).optional(), retake: z.boolean().optional(), fx: z.union([FxPreset, z.literal("none")]).optional() }));
       if (!readNarration(id!)?.lockedAt) throw new StoryError("lock the script before the voice");
-      return { job: enqueue(id!, "voice", b.line ? `retake ${b.line} of ${id}` : `voice for ${id}`, b) };
+      if ((b.energy !== undefined || b.fx || b.retake) && !b.line) throw new HttpError(400, "energy, retake and fx need a line");
+      const { retake, ...args } = b;
+      const keepSeed = b.energy !== undefined && b.seed === undefined && !retake;
+      const label = !b.line ? `voice for ${id}` : b.fx ? `${b.fx === "none" ? "no voice effect" : `${b.fx} voice`} on ${b.line}` : keepSeed ? `${b.line} at energy ${b.energy}` : `retake ${b.line} of ${id}`;
+      return { job: enqueue(id!, "voice", label, { ...args, ...(keepSeed ? { keepSeed } : {}) }) };
     },
   ],
   ["GET", /^\/projects\/([\w-]+)\/voice$/, (_q, _s, [id]) => voiceState(id!)],
@@ -343,6 +441,7 @@ const routes: Route[] = [
   ...editRoutes(enqueue).map(([method, pattern, handler]): Route => [method, pattern, (req, _res, m) => handler({ body: (schema) => body(req, schema), url: new URL(req.url ?? "/", "http://localhost") }, m)]),
   ...reelRoutes(enqueue).map(([method, pattern, handler]): Route => [method, pattern, (req, _res, m) => handler({ body: (schema) => body(req, schema), url: new URL(req.url ?? "/", "http://localhost") }, m)]),
   ...shotRoutes(enqueue).map(([method, pattern, handler]): Route => [method, pattern, (req, _res, m) => handler({ body: (schema) => body(req, schema), url: new URL(req.url ?? "/", "http://localhost") }, m)]),
+  ...voiceRoutes(),
   ...varietyRoutes().map(([method, pattern, handler]): Route => [method, pattern, (req, _res, m) => handler({ url: new URL(req.url ?? "/", "http://localhost") }, m)]),
   ["GET", /^\/jobs$/, () => queue.list(30)],
   [
@@ -361,7 +460,7 @@ const routes: Route[] = [
 
 const MIME: Record<string, string> = { ".mp4": "video/mp4", ".wav": "audio/wav", ".jpg": "image/jpeg", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".json": "application/json" };
 /** Only what the app plays or downloads: renders, takes and the mixed track. */
-const SERVED = [/^renders\//, /^custom\/stills\/.+\.jpg$/, /^audio\/lines\/[^/]+\.wav$/, /^audio\/(mix|narration)\.wav$/];
+const SERVED = [/^renders\//, /^custom\/stills\/.+\.jpg$/, /^audio\/lines\/[^/]+\.wav$/, /^audio\/(mix|narration)\.wav$/, /^audio\/previews\/lines\/[^/]+\.wav$/];
 
 /** GET /projects/<id>/file/<path>: a file of the project with Range support (the video player seeks). */
 function serveFile(req: IncomingMessage, res: ServerResponse, id: string, rel: string): void {

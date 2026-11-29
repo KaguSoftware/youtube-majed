@@ -46,6 +46,11 @@ MODELS: dict[str, Model] = {
         "original", "ResembleAI/chatterbox", "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18", "MIT",
         ("ve.safetensors", "t3_cfg.safetensors", "s3gen.safetensors", "tokenizer.json", "conds.pt"),
     ),
+    # Kokoro-82M: the stock voices (af_heart, bm_george, ...). English voices only (American a*, British b*).
+    "kokoro": Model(
+        "kokoro", "hexgrad/Kokoro-82M", "f3ff3571791e39611d31c381e3a41a3af07b4987", "Apache-2.0",
+        ("config.json", "kokoro-v1_0.pth", "voices/a*.pt", "voices/b*.pt"),
+    ),
     # wav2vec2 CTC model WhisperX uses for English forced alignment, fetched
     # from the Hub instead of torchaudio's unversioned download URL.
     "align": Model(

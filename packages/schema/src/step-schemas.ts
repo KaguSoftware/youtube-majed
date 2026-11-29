@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { CustomShotOutput } from "./custom-shot";
-import { BeatOutput, FixScenesOutput, RegenerateOutput } from "./edit";
+import { BeatOutput, FixScenesOutput, RegenerateOutput, ReviseScenesOutput } from "./edit";
 import { ReelCutOutput } from "./reel";
 import { CastOutput, StoryboardOutput } from "./storyboard";
-import { CriticOutput, FactCheckOutput, LoopMapOutput, MasterOptionsOutput, NarrationOutput, RewriteOutput, type StepName } from "./story";
+import { CriticOutput, FactCheckOutput, ImportOutput, LoopMapOutput, MasterOptionsOutput, NarrationOutput, ReviseOutput, RewriteOutput, type StepName } from "./story";
 
 /** The zod schema each `claude -p` step's structured output must satisfy. */
 export const STEP_OUTPUTS = {
@@ -20,6 +20,9 @@ export const STEP_OUTPUTS = {
   fixscenes: FixScenesOutput,
   reelcut: ReelCutOutput,
   customshot: CustomShotOutput,
+  import: ImportOutput,
+  revise: ReviseOutput,
+  revisescenes: ReviseScenesOutput,
 } as const satisfies Record<StepName, z.ZodType>;
 
 /**

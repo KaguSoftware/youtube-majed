@@ -81,6 +81,9 @@ export const TIMEOUT_MS: Record<StepName, number> = {
   fixscenes: 10 * 60_000,
   reelcut: 10 * 60_000,
   customshot: 12 * 60_000,
+  import: 12 * 60_000,
+  revise: 10 * 60_000,
+  revisescenes: 10 * 60_000,
 };
 
 /** The fields of `--output-format json` we use. Everything else passes through. */

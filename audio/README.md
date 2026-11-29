@@ -24,6 +24,7 @@ pnpm voice lighthouse --line L3.4              # retake one line, new random see
 pnpm voice lighthouse --line L3.4 --seed 7     # ... with this seed
 pnpm voice lighthouse --line L3.4 --energy 5   # ... at another energy
 pnpm voice lighthouse --reference assets/voices/clip.wav   # clone a recording instead of the built-in voice
+pnpm voice lighthouse --reference kokoro:af_heart          # a Kokoro stock voice (the app picks per project: audio/voice-choice.json)
 pnpm validate                                  # also reports lines the quality gate flagged
 pnpm render                                    # 1080p, narration in AAC 320 kbps
 pnpm render:preview                            # 720p, AAC 128 kbps
@@ -46,6 +47,9 @@ reference clip), `POST /master` (assemble, master, write voice.json).
    the `conds.pt` shipped with the pinned weights). Decided after blind tests in which clones
    of phone recordings scored 1/5 (docs/PLAN.md section 5). `voice.json` records it as
    `builtin:ResembleAI/chatterbox@<rev>/conds.pt`. Match EQ is skipped for it.
+   Other voices: `clip:<file>.wav` (a recording in `assets/voices/`, cloned) and `kokoro:<name>`
+   (Kokoro-82M stock voices, `studio_audio/kokoro_tts.py`: loaded on first use, CPU, energy → speed).
+   Takes from either engine share the cache, alignment, quality gate and mastering.
 1. **Reference (only when cloning, `--reference clip.wav`).** `scripts/prepare_reference.py` cleans the full recording
    (RNNoise + mild EQ), then picks the best 10 s window from the cleaned audio
    (quiet gaps, brightness near the recording's average, steady level) and writes

@@ -20,7 +20,7 @@ import { formatReport, tensionGraph, tensionSvg } from "@studio/story";
 import { writeFileSync } from "node:fs";
 import { BusyError, withLock } from "./lock";
 import { check, decide, fix, lock, readHistory, review, rewrite, unlock } from "./review";
-import { StoryError, createProject, generateOptions, listProjects, pickOption, readBrief, readComments, readLoopMap, readNarration, readOptions, readPick, writeStory, type Progress } from "./story";
+import { StoryError, createProject, generateOptions, listProjects, pickOption, readBrief, readComments, readLoopMap, readNarration, readOptions, readOutline, readPick, writeStory, type Progress } from "./story";
 import { byStep, readUsage, totals, type UsageTotals } from "./usage";
 import { storyboard } from "./storyboard";
 import { storyboardPaths } from "@studio/project";
@@ -40,7 +40,7 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const LABEL: Record<StepName, string> = { options: "master loop options", loopmap: "loop map", narration: "narration", rewrite: "rewrite", factcheck: "fact-check", critic: "retention critic", cast: "cast and locations", storyboard: "storyboard", regenerate: "scene options", beat: "inserted beat", fixscenes: "flagged scenes", reelcut: "Reel cut", customshot: "custom shot" };
+const LABEL: Record<StepName, string> = { options: "master loop options", loopmap: "loop map", narration: "narration", rewrite: "rewrite", factcheck: "fact-check", critic: "retention critic", cast: "cast and locations", storyboard: "storyboard", regenerate: "scene options", beat: "inserted beat", fixscenes: "flagged scenes", reelcut: "Reel cut", customshot: "custom shot", import: "your script, laid out in lines", revise: "script prompt", revisescenes: "scenes prompt" };
 const secs = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 /** Prints step progress; on a terminal, a ticking elapsed time. */
@@ -89,7 +89,7 @@ function printOptions(id: string) {
 
 function runCheck(id: string): boolean {
   const report = check(id);
-  const map = readLoopMap(id)!;
+  const map = readLoopMap(id) ?? readOutline(id) ?? { loops: [] };
   console.log(formatReport(report, id));
   const svg = storyPaths(id).dir + "/tension.svg";
   writeFileSync(svg, tensionSvg(tensionGraph(map, report), `${id} · tension`));

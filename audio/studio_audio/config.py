@@ -49,6 +49,9 @@ TURBO_PRESETS: dict[int, dict[str, float]] = {
     5: {"temperature": 1.00},
 }
 
+# Kokoro stock voices: speed is the only knob, so energy reads a little slower or faster.
+KOKORO_SPEED: dict[int, float] = {1: 0.90, 2: 0.95, 3: 1.00, 4: 1.05, 5: 1.10}
+
 # Audio kept around a line after trimming Chatterbox's silence (seconds).
 TRIM_LEAD = 0.06
 TRIM_TAIL = 0.12

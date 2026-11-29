@@ -7,22 +7,22 @@
  * it was made from has changed since. Stale output is kept: the next step
  * reuses what is still valid, and the app flags what to redo.
  *
- *   voice       stale when a script line's text differs from what was voiced
+ *   voice       stale when a script line's text differs from what was voiced, or another voice is picked
  *   storyboard  stale when the scenes no longer cover the script's lines, or
  *               the library changed (scenes carry no timing, so a re-voice
  *               alone does not invalidate them)
  *   render      stale when scenes.json, voice.json or the soundtrack differ
  *   export      the same, against the export's own record
  */
-import { projectPaths, readVoice, storyboardPaths } from "@studio/project";
+import { projectPaths, readVoice, readVoiceChoice, storyboardPaths } from "@studio/project";
 import type { PipelineState, StageState, StepKey } from "@studio/schema";
-import { ScriptFile } from "@studio/schema";
+import { ScriptFile, voiceIdOf, type VoiceFile } from "@studio/schema";
 import { readJson } from "@studio/project";
 import { existsSync } from "node:fs";
 import type { Job, JobKind } from "./queue";
 import { currentInputs, readExportRecord, readPreviewRecord } from "./render";
 import { readHistory } from "./review";
-import { readComments, readNarration, readOptions, readPick } from "./story";
+import { readBrief, readComments, readNarration, readOptions, readPick } from "./story";
 import { catalogueHash, readScenes, readStoryboard } from "./storyboard";
 import { listVersions, readHead } from "./versions";
 
@@ -55,13 +55,19 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   const scenes = safely(() => readScenes(id));
   const preview = readPreviewRecord(id);
   const exported = readExportRecord(id);
+  // Majed's own script: no options, pick or loop map; the review is there on demand, never in the way
+  const mine = safely(() => readBrief(id))?.origin === "mine";
 
   const stages: Record<StepKey, Stage> = {} as Record<StepKey, Stage>;
 
   stages.brief = stage("done", "The brief is written.");
 
   // ---- 2 story
-  if (active("options", "write")) stages.story = stage("running", pick ? "Claude is writing the loop map and the narration." : "Claude is writing three master loop options.");
+  if (mine) {
+    if (active("import")) stages.story = stage("running", "Claude is laying out your script in lines, word for word.");
+    else if (narration) stages.story = stage("done", "Skipped: your own script. Claude only laid it out in lines.");
+    else stages.story = stage("needs_you", "Your script is waiting to be laid out in lines.");
+  } else if (active("options", "write")) stages.story = stage("running", pick ? "Claude is writing the loop map and the narration." : "Claude is writing three master loop options.");
   else if (narration) stages.story = stage("done", "The loop map and narration are written.");
   else if (pick) stages.story = stage("needs_you", "The story was picked but not written. Write it again.");
   else if (options) stages.story = stage("needs_you", "Pick one of the three master loops.");
@@ -71,13 +77,14 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   if (active("review", "fix")) stages.review = stage("running", "The fact-checker and the critic are reading.");
   else if (!narration) stages.review = stage("waiting", "Waiting for the story.");
   else if (locked && !history.length) stages.review = stage("done", "Skipped: the script was locked without a review.");
+  else if (mine && !history.length) stages.review = stage("done", "Optional for your own script: run the fact-check and the critic when you want them.");
   else if (!history.length) stages.review = stage("needs_you", "Run the fact-check and the critic.");
   else if (openComments.length && !locked) stages.review = stage("needs_you", `${openComments.length} finding${openComments.length > 1 ? "s" : ""} to accept or reject.`);
   else stages.review = stage("done", `Reviewed in ${history.length} round${history.length > 1 ? "s" : ""}${history.at(-1)?.passed ? ", passed" : ""}.`);
 
   // ---- 4 script
   if (!narration) stages.script = stage("waiting", "Waiting for the story.");
-  else if (active("rewrite")) stages.script = stage("running", "Claude is rewriting the lines you chose.");
+  else if (active("rewrite", "revise")) stages.script = stage("running", "Claude is working on your instruction.");
   else if (locked) stages.script = stage("done", "The script is locked.");
   else stages.script = stage("needs_you", "Edit the lines, then lock the script.");
 
@@ -88,6 +95,7 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   else if (!locked || !script) stages.voice = stage("waiting", "Waiting for the locked script.");
   else if (!voiced) stages.voice = stage("needs_you", "Voice the script.");
   else if (scriptChanged) stages.voice = stage("done", "The script changed since it was voiced. Only the changed lines are voiced again.", true);
+  else if (voiceChanged(id, voiced)) stages.voice = stage("done", "Another voice is picked. Voice the script again to hear every line in it.", true);
   else {
     const bad = voiced.lines.filter((l) => l.quality.status !== "ok").length;
     stages.voice = stage("done", bad ? `Voiced. ${bad} line${bad > 1 ? "s" : ""} to listen to.` : "Voiced; every line passed the check.");
@@ -97,7 +105,7 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   const covered = new Set(scenes?.scenes.flatMap((s) => s.lineIds));
   const uncovered = script ? script.lines.filter((l) => !covered.has(l.id)).length : 0;
   const libraryChanged = Boolean(scenes) && readStoryboard(id)?.catalogue !== catalogueHash();
-  if (active("storyboard")) stages.storyboard = stage("running", "Claude is planning the scenes.");
+  if (active("storyboard", "revisescenes")) stages.storyboard = stage("running", "Claude is planning the scenes.");
   else if (!voiced) stages.storyboard = stage("waiting", "Waiting for the voice, so scenes follow the real timing.");
   else if (!scenes) stages.storyboard = stage("needs_you", "Plan the scenes.");
   else if (uncovered) stages.storyboard = stage("done", `${uncovered} line${uncovered > 1 ? "s" : ""} of the script have no scene. Plan the scenes again.`, true);
@@ -117,7 +125,7 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   // ---- 8 editor (Phase 4): edits are versions (src/versions.ts); the history is optional, so this step never blocks the export
   const versions = listVersions(id);
   const edits = versions.filter((v) => v.kind === "edit" || v.kind === "rollback").length;
-  if (active("edit", "rollback", "regenerate", "beat", "fixscenes")) stages.editor = stage("running", "An edit is being applied.");
+  if (active("edit", "rollback", "regenerate", "beat", "fixscenes", "promptapply")) stages.editor = stage("running", "An edit is being applied.");
   else if (!preview) stages.editor = stage("waiting", "Waiting for the preview.");
   else stages.editor = stage("done", edits ? `${edits} edit${edits > 1 ? "s" : ""}, now at version ${readHead(id)}.` : "No edits yet. Swap shots, fix lines, add sounds; every change is a version.");
 
@@ -132,4 +140,9 @@ export async function pipelineOf(id: string, jobs: readonly Job[]): Promise<Pipe
   const list = order.map((key) => ({ key, ...stages[key] }));
   const current = list.find((s) => s.key !== "editor" && (s.status !== "done" || s.stale))?.key ?? "export";
   return { stages: list, current };
+}
+
+/** True when the picked voice differs from the one the track was made with. */
+export function voiceChanged(id: string, voiced: VoiceFile): boolean {
+  return readVoiceChoice(id) !== voiceIdOf(voiced);
 }

@@ -6,6 +6,7 @@ import {
   type Beat,
   type LoopMapOutput,
   type NarrationFile,
+  type OutlineFile,
 } from "@studio/schema";
 
 /**
@@ -283,19 +284,16 @@ export function checkStory(map: LoopMapOutput, narration: Pick<NarrationFile, "l
   if (words > budget * 1.05) f.push({ level: "error", code: "budget-total", lineIds: [], message: `The script is ${words} words; the budget is ${budget} (+${Math.round((words / budget - 1) * 100)}%, about ${fmt(secondsFor(words - budget, wpm))} too long).` });
   else if (words < budget * 0.9) f.push({ level: "warning", code: "budget-total-under", lineIds: [], message: `The script is ${words} words; the budget is ${budget} (about ${fmt(secondsFor(budget - words, wpm))} short).` });
 
-  // --- the voice step
-  for (const l of lines) {
-    const digits = l.text.match(/\d[\d,.:]*/g);
-    if (digits) f.push({ level: "error", code: "digits", loopId: l.loopId, lineIds: [l.id], message: `${l.id} has digits (${digits.map((d) => `"${d}"`).join(", ")}). Write numbers as words, the way the narrator says them; the voice step's alignment reads letters only.` });
-    const sym = l.text.match(SYMBOLS);
-    if (sym) f.push({ level: "error", code: "symbol", loopId: l.loopId, lineIds: [l.id], message: `${l.id} has the symbol "${sym[0]}". Write it as words.` });
-    if (l.words > 24) f.push({ level: "warning", code: "long-line", loopId: l.loopId, lineIds: [l.id], message: `${l.id} is ${l.words} words. Split it: one breath is 4–18 words.` });
-  }
+  f.push(...voiceChecks(lines));
 
   // --- plants shown but never paid off
   const paid = new Set(lines.flatMap((l) => l.payoffs));
   for (const l of lines) for (const pid of l.plants) if (!paid.has(pid)) f.push({ level: "warning", code: "plant-unpaid", loopId: l.loopId, lineIds: [l.id], message: `${l.id} shows ${pid}, but no head fake pays it off.` });
 
+  return report(f, { lines, loops, gaps, words, budget, wpm });
+}
+
+function report(f: Finding[], r: Omit<CheckReport, "ok" | "errors" | "warnings" | "findings" | "seconds">): CheckReport {
   const seen = new Set<string>();
   const findings = f.filter((x) => {
     const key = `${x.code}|${x.message}`;
@@ -304,7 +302,68 @@ export function checkStory(map: LoopMapOutput, narration: Pick<NarrationFile, "l
     return true;
   });
   const errors = findings.filter((x) => x.level === "error").length;
-  return { ok: errors === 0, errors, warnings: findings.length - errors, findings, lines, loops, gaps, words, budget, seconds: lines.length ? lines[lines.length - 1]!.end : 0, wpm };
+  return { ok: errors === 0, errors, warnings: findings.length - errors, findings, ...r, seconds: r.lines.length ? r.lines[r.lines.length - 1]!.end : 0 };
+}
+
+/** What breaks the voice step (digits, symbols: errors) or a breath (very long lines: warnings). */
+function voiceChecks(lines: readonly TimedLine[]): Finding[] {
+  const f: Finding[] = [];
+  for (const l of lines) {
+    const digits = l.text.match(/\d[\d,.:]*/g);
+    if (digits) f.push({ level: "error", code: "digits", loopId: l.loopId, lineIds: [l.id], message: `${l.id} has digits (${digits.map((d) => `"${d}"`).join(", ")}). Write numbers as words, the way the narrator says them; the voice step's alignment reads letters only.` });
+    const sym = l.text.match(SYMBOLS);
+    if (sym) f.push({ level: "error", code: "symbol", loopId: l.loopId, lineIds: [l.id], message: `${l.id} has the symbol "${sym[0]}". Write it as words.` });
+    if (l.words > 24) f.push({ level: "warning", code: "long-line", loopId: l.loopId, lineIds: [l.id], message: `${l.id} is ${l.words} words. Split it: one breath is 4–18 words.` });
+  }
+  return f;
+}
+
+/**
+ * The checks for a script Majed wrote himself (brief origin "mine"): there is
+ * no loop map, so nothing about stakes, plants or head fakes is required.
+ * What the voice step needs stays an error (digits, symbols). The retention
+ * signals come from the beats the import step suggested, so they are warnings:
+ * a stretch with no open question, a section with several energy-5 lines, a
+ * script far off the brief's length.
+ */
+export function checkScript(outline: Pick<OutlineFile, "loops">, narration: Pick<NarrationFile, "loops">, o: CheckOptions = {}): CheckReport {
+  const maxGap = o.maxGap ?? 20;
+  const wpm = o.wpm ?? DEFAULT_WPM;
+  const lines = timeline(narration, wpm);
+  const words = lines.reduce((s, l) => s + l.words, 0);
+  const budget = o.budget ?? words;
+  const f: Finding[] = [];
+  const byLoop = new Map<string, TimedLine[]>();
+  for (const l of lines) (byLoop.get(l.loopId) ?? byLoop.set(l.loopId, []).get(l.loopId)!).push(l);
+  const titles = new Map(outline.loops.map((l) => [l.id, l.title]));
+  const loops: LoopStats[] = narration.loops.map((loop) => {
+    const ls = byLoop.get(loop.id) ?? [];
+    const w = ls.reduce((s, l) => s + l.words, 0);
+    // a section's "budget" is its share of the brief's length, so the rail can show where the words are
+    return { loopId: loop.id, title: titles.get(loop.id) ?? loop.id, words: w, budget: Math.max(1, Math.round((w / Math.max(1, words)) * budget)), seconds: ls.length ? ls[ls.length - 1]!.end - ls[0]!.start : 0, start: ls[0]?.start ?? 0, end: ls[ls.length - 1]?.end ?? 0 };
+  });
+  const gaps = openQuestionGaps(lines);
+  for (const g of gaps.filter((g) => g.end - g.start > maxGap)) {
+    const where = g.loopIds.length ? `Section ${g.loopIds.join("/")}` : "Opening";
+    f.push({ level: "warning", code: "gap", loopId: g.loopIds[0], lineIds: g.lineIds, at: g.start, message: `${where} · ${span(g.lineIds)}: about ${fmt(g.end - g.start)} with no open question, going by the beats Claude marked (${fmt(g.start)}–${fmt(g.end)}). Mark the line that asks one, or open a question sooner.` });
+  }
+  for (const [loopId, ls] of byLoop) {
+    const fives = ls.filter((l) => l.energy === 5);
+    if (fives.length > 1) f.push({ level: "warning", code: "energy-5", loopId, lineIds: fives.map((l) => l.id), message: `Section ${loopId} has ${fives.length} energy-5 lines (${fives.map((l) => l.id).join(", ")}). Keep 5 for the one reveal, so it lands.` });
+    for (const q of ls.filter((l) => l.beats.includes("question"))) {
+      if (q.text.trim().endsWith("?") && isYesNo(q.text)) f.push({ level: "warning", code: "yes-no", loopId, lineIds: [q.id], message: `${q.id} asks a yes/no question ("${q.text}"). Who, what, why or how lets the viewer guess wrong.` });
+    }
+  }
+  if (o.budget && words > o.budget * 1.1) f.push({ level: "warning", code: "budget-total", lineIds: [], message: `The script is ${words} words, about ${fmt(secondsFor(words, wpm))} at ${wpm} words a minute; the brief asked for about ${fmt(secondsFor(o.budget, wpm))}.` });
+  else if (o.budget && words < o.budget * 0.9) f.push({ level: "warning", code: "budget-total-under", lineIds: [], message: `The script is ${words} words, about ${fmt(secondsFor(words, wpm))} at ${wpm} words a minute; the brief asked for about ${fmt(secondsFor(o.budget, wpm))}.` });
+  f.push(...voiceChecks(lines));
+  return report(f, { lines, loops, gaps, words, budget, wpm });
+}
+
+/** The right checks for a project: the loop checker with a loop map, the script checks with an outline (Majed's own script). */
+export function checkNarration(plan: { loopmap: LoopMapOutput | null | undefined; outline: Pick<OutlineFile, "loops"> | null | undefined }, narration: Pick<NarrationFile, "loops">, o: CheckOptions = {}): CheckReport {
+  if (plan.loopmap) return checkStory(plan.loopmap, narration, o);
+  return checkScript(plan.outline ?? { loops: narration.loops.map((l) => ({ id: l.id, title: l.id, question: "" })) }, narration, o);
 }
 
 export { allLines };

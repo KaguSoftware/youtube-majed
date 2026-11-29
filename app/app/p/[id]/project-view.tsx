@@ -1,6 +1,6 @@
 "use client";
-import { NARRATIVES, type MasterOption } from "@studio/schema";
-import { checkStory, tensionGraph } from "@studio/story";
+import { allLines, countWords, NARRATIVES, type MasterOption } from "@studio/schema";
+import { checkNarration, checkStory, tensionGraph } from "@studio/story";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { JobError, JobProgress } from "@/components/job-progress";
@@ -36,6 +36,11 @@ export function ProjectView({ initial }: { initial: ProjectDetail }) {
 
   const report = useMemo(() => (p.loopmap && p.narration ? checkStory(p.loopmap, p.narration, { budget: p.budget, wpm: p.wpm }) : null), [p.loopmap, p.narration, p.budget, p.wpm]);
   const graph = useMemo(() => (p.loopmap && report ? tensionGraph(p.loopmap, report) : null), [p.loopmap, report]);
+  // Majed's own script: no loop map, an outline derived from his words instead
+  const mine = p.brief.origin === "mine";
+  const ownReport = useMemo(() => (mine && p.narration ? checkNarration({ loopmap: null, outline: p.outline }, p.narration, { budget: p.budget, wpm: p.wpm }) : null), [mine, p.outline, p.narration, p.budget, p.wpm]);
+  const ownGraph = useMemo(() => (ownReport && p.narration ? tensionGraph(p.outline ?? { loops: p.narration.loops.map((l) => ({ id: l.id, title: l.id })) }, ownReport) : null), [ownReport, p.outline, p.narration]);
+  const intact = useMemo(() => (mine && p.source && p.narration ? p.source.replace(/\s+/g, " ").trim() === allLines(p.narration).map((l) => l.text).join(" ").replace(/\s+/g, " ").trim() : null), [mine, p.source, p.narration]);
   const lines = useMemo(() => new Map((p.narration?.loops ?? []).flatMap((l) => l.lines).map((l) => [l.id, l.text])), [p.narration]);
   const cancel = (job: { id: string }) => void call(`/jobs/${job.id}/cancel`, JobResponse, { body: {} }).catch(() => {});
 
@@ -45,7 +50,12 @@ export function ProjectView({ initial }: { initial: ProjectDetail }) {
         <p className="eyebrow text-faint">
           {NARRATIVES[p.brief.narrative].label} · {p.brief.format === "reel" ? "Reel" : "YouTube"} · {minutesLabel(p.brief.minutes)} · {p.budget.toLocaleString("en-GB")} words · {p.brief.factual ? "fact-checked" : "fiction"}
         </p>
-        {p.pick ? (
+        {mine && p.outline ? (
+          <>
+            <h1 className="title-card mt-3 text-marquee">{p.outline.title}</h1>
+            <p className="mt-4 text-lg text-muted">Your own script{p.source ? `, ${countWords(p.source).toLocaleString("en-GB")} words` : ""}. Claude laid it out in lines; the words are yours.</p>
+          </>
+        ) : p.pick ? (
           <>
             <h1 className="title-card mt-3 text-marquee">{p.pick.option.title}</h1>
             <p className="mt-4 text-lg text-muted">{p.pick.option.logline}</p>
@@ -60,6 +70,70 @@ export function ProjectView({ initial }: { initial: ProjectDetail }) {
         {!active.length && <JobError job={lastFinished} />}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </div>
+
+      {/* ---- Majed's own script */}
+      {mine && !p.narration && !active.length && lastFinished?.status === "failed" && (
+        <section className="mt-12 max-w-xl">
+          <h2 className="text-lg font-semibold">Your script isn't laid out yet</h2>
+          <p className="mt-2 text-muted">Nothing was changed. Try again; if Claude keeps changing a word, the message above says where.</p>
+          <button type="button" onClick={() => act(`/projects/${p.id}/import`, {})} className={`${button.primary} mt-6`}>Lay it out again</button>
+        </section>
+      )}
+      {mine && p.narration && ownReport && ownGraph && (
+        <>
+          <section aria-labelledby="own-h" className="mt-14">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 id="own-h" className="text-lg font-semibold">The shape of it</h2>
+                <p className="mt-1 text-sm text-muted">
+                  {intact === true && <span className="text-ok">✓ Every word of your script is in the lines</span>}
+                  {intact === false && <span className="text-caution">! The lines differ from what you pasted: you, or an accepted change, edited them since</span>}
+                  {" · "}<span className="tabular">{ownReport.words.toLocaleString("en-GB")}</span> words in {p.narration.loops.length} sections
+                  {ownReport.errors ? <span className="text-danger"> · ✗ {ownReport.errors} to fix before the voice</span> : null}
+                  {ownReport.warnings ? <span className="text-caution"> · {ownReport.warnings} note{ownReport.warnings > 1 ? "s" : ""}</span> : null}
+                </p>
+              </div>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => act(`/projects/${p.id}/review`, {})} disabled={active.length > 0 || Boolean(p.narration.lockedAt)} className={button.secondary}>
+                  {p.history.length ? "Review again" : "Fact-check and critic"}
+                </button>
+                <Link href={`/p/${p.id}/script`} className={button.primary}>
+                  {p.narration.lockedAt ? "Open the locked script" : "Open your script"}
+                </Link>
+              </div>
+            </div>
+            <div className="mt-6 rounded-lg bg-raised px-5 pb-4 pt-6">
+              <TensionGraph graph={ownGraph} wpm={p.wpm} height={220} lineText={(id) => lines.get(id)} onPick={(id) => (window.location.href = `/p/${p.id}/script#${id}`)} />
+            </div>
+            <p className="mt-2 text-xs text-faint">The shape follows the beats Claude marked on your lines (questions, turns, reveals); it is a reading of your script, not a rule for it.</p>
+          </section>
+          <section aria-labelledby="sections-h" className="mt-14">
+            <h2 id="sections-h" className="text-lg font-semibold">Sections</h2>
+            <ol className="mt-4 divide-y divide-hairline border-y border-hairline">
+              {p.narration.loops.map((l) => {
+                const o = p.outline?.loops.find((x) => x.id === l.id);
+                const st = ownReport.loops.find((x) => x.loopId === l.id);
+                return (
+                  <li key={l.id} className="grid gap-x-8 gap-y-1 py-4 md:grid-cols-[7rem_1fr_auto]">
+                    <p className="tabular text-sm font-semibold text-text">{l.id}</p>
+                    <div className="text-sm">
+                      <p className="text-text">{o?.title ?? l.id}</p>
+                      {o?.question && <p className="mt-0.5 text-muted"><span className="eyebrow mr-2 text-faint">Leaves open</span>{o.question}</p>}
+                    </div>
+                    <p className="tabular text-xs text-faint">{l.lines.length} lines{st ? ` · ${st.words} words` : ""}</p>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+          {p.history.length > 0 && (
+            <section aria-labelledby="review-h" className="mt-14">
+              <h2 id="review-h" className="text-lg font-semibold">Review</h2>
+              <ReviewScores history={p.history} />
+            </section>
+          )}
+        </>
+      )}
 
       {/* ---- Step 2a: pick a master loop */}
       {p.options && !p.pick && (

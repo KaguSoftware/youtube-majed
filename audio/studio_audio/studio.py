@@ -12,6 +12,12 @@ Output layout (inside projects/<id>/audio/, never committed):
 text, effective settings, seed, reference clip. Change none of them and the take
 is reused; retake a line (new seed or energy) and only that line is regenerated.
 Old takes stay on disk, so going back to a previous seed is free.
+
+The voice (`reference`) is one of:
+    builtin            Chatterbox's own studio voice (the default)
+    clip:<file>.wav    a recording in assets/voices/, cloned by Chatterbox
+    kokoro:<name>      a Kokoro stock voice (af_heart, bm_george, ...)
+    <path>.wav         any other recording (pnpm voice --reference)
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ import soundfile as sf
 
 from . import config, master, matcheq, pins
 from .align import Aligner
+from .kokoro_tts import Kokoro, voice_file
 from .tts import Voice, sha256_file
 
 log = logging.getLogger("studio_audio.studio")
@@ -54,6 +61,7 @@ def default_seed(line_id: str) -> int:
 class Studio:
     def __init__(self, engine: str = "original", device: str = "auto"):
         self.voice = Voice(engine, device)
+        self.kokoro = Kokoro()  # loads on first use
         self.aligner = Aligner()
         self._ref_sha: dict[str, str] = {}
 
@@ -64,23 +72,39 @@ class Studio:
 
     # ------------------------------------------------------------------ keys
     def _ref(self, reference: str | Path | None) -> tuple[Path, str]:
-        reference = reference or config.DEFAULT_REFERENCE
-        if str(reference) == config.BUILTIN:
+        path, sha, _, _ = self._resolve(reference)
+        return path, sha
+
+    def _resolve(self, reference: str | Path | None) -> tuple[Path, str, Voice | Kokoro, str]:
+        """-> (file, its sha256, the engine that reads with it, the voice id for voice.json)."""
+        ref = str(reference or config.DEFAULT_REFERENCE)
+        tts: Voice | Kokoro = self.voice
+        if ref == config.BUILTIN:
             path = Path(pins.snapshot(self.voice.engine)) / "conds.pt"  # the engine's own studio voice
+        elif ref.startswith("kokoro:"):
+            path, tts = voice_file(ref.removeprefix("kokoro:")), self.kokoro
+        elif ref.startswith("clip:"):
+            name = ref.removeprefix("clip:")
+            if "/" in name or "\\" in name or not name.endswith(".wav"):
+                raise FileNotFoundError(f"a clip is a .wav file name in assets/voices, got {name!r}")
+            path = config.VOICES_DIR / name
         else:
-            path = Path(reference)
+            path = Path(ref)
         if not path.is_absolute():
             path = config.REPO / path
         if not path.exists():
             raise FileNotFoundError(f"reference clip not found: {path}")
+        if tts is self.voice and ref != config.BUILTIN and not ref.startswith("clip:") and path.parent == config.VOICES_DIR:
+            ref = f"clip:{path.name}"
         stat = f"{path}:{path.stat().st_mtime_ns}:{path.stat().st_size}"
         if stat not in self._ref_sha:
             self._ref_sha[stat] = sha256_file(path)
-        return path, self._ref_sha[stat]
+        return path, self._ref_sha[stat], tts, ref
 
-    def _key(self, text: str, settings: dict, seed: int, ref_sha: str) -> str:
+    def _key(self, text: str, settings: dict, seed: int, ref_sha: str, tts: Voice | Kokoro | None = None) -> str:
+        tts = tts or self.voice
         payload = {
-            "v": PIPELINE_VERSION, "engine": self.voice.engine, "revision": self.voice.revision,
+            "v": PIPELINE_VERSION, "engine": tts.engine, "revision": tts.revision,
             "text": text, "settings": settings, "seed": seed, "ref": ref_sha,
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
@@ -96,10 +120,10 @@ class Studio:
         """Voice one line (or reuse its cached take). Returns the take's record."""
         out = Path(out_dir)
         (out / "lines").mkdir(parents=True, exist_ok=True)
-        ref_path, ref_sha = self._ref(reference)
+        ref_path, ref_sha, tts, _ = self._resolve(reference)
         seed = default_seed(line_id) if seed is None else int(seed)
-        settings = self.voice.settings(int(energy), overrides)
-        key = self._key(text, settings, seed, ref_sha)
+        settings = tts.settings(int(energy), overrides)
+        key = self._key(text, settings, seed, ref_sha, tts)
         wav_path = out / "lines" / f"{line_id}.{key}.wav"
         meta_path = wav_path.with_suffix(".json")
 
@@ -116,7 +140,7 @@ class Studio:
         started = time.time()
         for attempt in range(1, max_attempts + 1):
             used = seed + (attempt - 1) * RETRY_SEED_STEP
-            take = self.voice.synth(text, int(energy), used, ref_path, overrides)
+            take = tts.synth(text, int(energy), used, ref_path, overrides)
             # No denoising here: measured, RNNoise removes nothing from a take (gap noise
             # -66 dB before and after) and adds a fizz band at 12-17 kHz. Takes stay at the
             # model's own rate; they are upsampled once, at assembly (matcheq.resample).
@@ -133,7 +157,7 @@ class Studio:
             "id": line_id, "text": text, "energy": int(energy), "key": key, "file": f"lines/{wav_path.name}",
             "duration": round(len(take.wav) / take.sr, 4), "sampleRate": take.sr,
             "seed": seed, "seedUsed": used, "attempts": attempts, "settings": camel_settings(settings),
-            "engine": self.voice.engine, "revision": self.voice.revision, "referenceSha256": ref_sha,
+            "engine": tts.engine, "revision": tts.revision, "referenceSha256": ref_sha,
             "computeSeconds": round(time.time() - started, 2),
             "alignKey": self._align_key(key), "words": a.to_json()["words"], "quality": _quality(a, attempts),
         }
@@ -144,15 +168,18 @@ class Studio:
     def track(self, out_dir: str | Path, order: list[dict], reference: str | Path | None = None) -> dict:
         """order: [{id, key, fx?}] in narration order. Assembles, masters, writes narration.wav and voice.json (track.assemble)."""
         out = Path(out_dir)
-        ref_path, ref_sha = self._ref(reference)
+        ref_path, ref_sha, tts, voice_id = self._resolve(reference)
         try:
             ref_name = str(ref_path.relative_to(config.REPO))
-        except ValueError:  # the built-in voice lives in the model snapshot
-            ref_name = f"{config.BUILTIN}:{pins.MODELS[self.voice.engine].repo}@{self.voice.revision[:8]}/{ref_path.name}"
+        except ValueError:  # the built-in voice and the stock voices live in a model snapshot
+            if tts is self.kokoro:
+                ref_name = f"kokoro:{pins.MODELS['kokoro'].repo}@{tts.revision[:8]}/voices/{ref_path.name}"
+            else:
+                ref_name = f"{config.BUILTIN}:{pins.MODELS[self.voice.engine].repo}@{self.voice.revision[:8]}/{ref_path.name}"
         return assemble(
             out, order,
-            engine={"name": self.voice.engine, "revision": self.voice.revision, "device": self.voice.device},
-            reference={"file": ref_name, "sha256": ref_sha},
+            engine={"name": tts.engine, "revision": tts.revision, "device": tts.device},
+            reference={"file": ref_name, "sha256": ref_sha, "voice": voice_id},
             aligner={"model": pins.MODELS["align"].repo, "revision": pins.MODELS["align"].revision, "device": "cpu", "dtype": "float32"},
             narration=out / "narration.wav", voice_path=out / "voice.json", curve_path=config.eq_curve_for(ref_path),
         )

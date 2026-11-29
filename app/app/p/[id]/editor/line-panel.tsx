@@ -148,7 +148,7 @@ export function LinePanel({ t, line, script, word, setWord, busy, submit, sfx, l
   );
 }
 
-function FxChoice({ current, busy, onPick, label }: { current: FxPreset | undefined; busy: boolean; onPick: (p: FxPreset | "none") => void; label: string }) {
+export function FxChoice({ current, busy, onPick, label }: { current: FxPreset | undefined; busy: boolean; onPick: (p: FxPreset | "none") => void; label: string }) {
   return (
     <div>
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>

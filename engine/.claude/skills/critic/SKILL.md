@@ -14,6 +14,9 @@ The arguments (at the end of this file) hold the brief, the loop map and the
 narration (lines with ids, energy, delivery, beats, plants, payoffs and lock
 flags).
 
+
+**A script Majed wrote himself** comes with `loopmap: null`, an `outline` (section titles and the question each leaves open) and `ownScript: true`. Judge it as it is: there are no plants or planned head fakes to hold it to, and the loops are its sections. Proposals stay small and keep his voice.
+
 ## Read it like a viewer
 
 Read the narration aloud in your head at the brief's `wpm` (about 170 words

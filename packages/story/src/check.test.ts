@@ -192,3 +192,19 @@ describe("tension graph and report", () => {
     expect(formatReport(report, "lighthouse")).toMatch(/^✓ lighthouse: \d+ \/ \d+ words/);
   });
 });
+
+describe("checkScript (Majed's own script, no loop map)", () => {
+  const line = (id: string, text: string, beats: string[] = [], energy = 3) => ({ id, text, energy, delivery: "", beats: beats as never, plants: [], payoffs: [], locked: false, sources: [] });
+  const outline = { loops: [{ id: "L1", title: "The bell", question: "" }, { id: "L2", title: "The tower", question: "Who rang it?" }] };
+
+  it("asks for no stakes, plants or head fakes, keeps what the voice needs as errors, and the rest as warnings", async () => {
+    const { checkScript, checkNarration } = await import("./check");
+    const n = { loops: [{ id: "L1", lines: [line("L1.1", "The town had one rule."), line("L1.2", "It rang in 1998.")] }, { id: "L2", lines: [line("L2.1", "Who rang it?", ["question"]), line("L2.2", "Her father!", [], 5), line("L2.3", "No, a stranger!", [], 5)] }] };
+    const r = checkScript(outline, n, { budget: 20, wpm: 170 });
+    expect(r.findings.filter((f) => f.level === "error").map((f) => f.code)).toEqual(["digits"]);
+    expect(r.findings.map((f) => f.code)).toContain("energy-5");
+    expect(r.findings.every((f) => !["stakes-missing", "headfake-missing", "rehook-missing", "loop-missing"].includes(f.code))).toBe(true);
+    expect(r.loops.map((l) => l.title)).toEqual(["The bell", "The tower"]);
+    expect(checkNarration({ loopmap: null, outline }, n).findings.some((f) => f.code === "digits")).toBe(true);
+  });
+});

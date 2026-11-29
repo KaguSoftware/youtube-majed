@@ -60,7 +60,7 @@ import { z } from "zod";
 import { sfxVocabulary } from "./assets";
 import { callStep } from "./call";
 import { allFeatures, avoidFrom, avoidInput, featuresFromScenes, historyOf, scoreFeatures, type LooseScene } from "./variety";
-import { StoryError, readBrief, readLoopMap, readNarration, readPick, type RunOpts } from "./story";
+import { StoryError, readBrief, readLoopMap, readNarration, readOutline, readPick, type RunOpts } from "./story";
 import { typicalDurationMs } from "./usage";
 
 type SceneIn = z.input<typeof SceneFile>["scenes"][number];
@@ -242,6 +242,8 @@ export function loadStory(id: string): Story {
   const narration = brief ? readNarration(id) : undefined;
   const loopmap = brief ? readLoopMap(id) : undefined;
   const pick = brief ? readPick(id) : undefined;
+  // Majed's own script has no loop map: its section titles and questions come from the outline the import step derived
+  const outline = brief?.origin === "mine" ? readOutline(id) : undefined;
 
   let loops: SLoop[];
   let source: Story["source"];
@@ -253,10 +255,11 @@ export function loadStory(id: string): Story {
     }
     loops = narration.loops.map((loop) => {
       const plan = loopmap?.loops.find((x) => x.id === loop.id);
+      const section = outline?.loops.find((x) => x.id === loop.id);
       return {
         id: loop.id,
-        title: plan?.title ?? loop.id,
-        question: plan?.question ?? "",
+        title: plan?.title ?? section?.title ?? loop.id,
+        question: plan?.question ?? section?.question ?? "",
         ...(plan ? { stakes: plan.stakes, headFake: { expected: plan.headFake.expected, actual: plan.headFake.actual } } : {}),
         lines: loop.lines.map((l) => ({ id: l.id, text: l.text, energy: l.energy, delivery: l.delivery, beats: [...l.beats], plants: [...l.plants], payoffs: [...l.payoffs] })),
       };
@@ -282,7 +285,7 @@ export function loadStory(id: string): Story {
     id,
     source,
     video: {
-      title: pick?.option.title ?? brief?.sentence ?? sampleTitle(id) ?? id,
+      title: pick?.option.title ?? outline?.title ?? brief?.sentence ?? sampleTitle(id) ?? id,
       format: brief?.format ?? "youtube",
       minutes: brief?.minutes ?? Math.round((seconds / 60) * 10) / 10,
       narrative: brief?.narrative ?? "mystery",

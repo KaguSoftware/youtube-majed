@@ -1,7 +1,7 @@
 import type { ProjectDetail } from "@/lib/api";
 import { kTokens } from "@/lib/format";
 
-const LABEL: Record<string, string> = { options: "options", loopmap: "loop map", narration: "narration", rewrite: "rewrites", factcheck: "fact-check", critic: "critic" };
+const LABEL: Record<string, string> = { options: "options", loopmap: "loop map", narration: "narration", rewrite: "rewrites", factcheck: "fact-check", critic: "critic", import: "laying out your script", revise: "script prompts", revisescenes: "scene prompts" };
 
 /** Claude usage for this story: calls, tokens, time, and the API-equivalent price the CLI reports (nothing is billed per call on the subscription). */
 export function UsageLine({ usage }: { usage: ProjectDetail["usage"] }) {

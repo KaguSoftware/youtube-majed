@@ -39,7 +39,7 @@ import { clone, refreshReport, wordsOf, type Draft } from "./edit-ops";
 import { mixPlan, planMix } from "./mix";
 import type { JobProgress } from "./queue";
 import { readHistory } from "./review";
-import { listProjects, readBrief, readPick } from "./story";
+import { listProjects, readBrief, readOutline, readPick, storyTitle } from "./story";
 import { compactShot, loadStory, type Shot } from "./storyboard";
 import { cloneFile, commit, ensureVersions } from "./versions";
 
@@ -67,7 +67,7 @@ export function reelInput(parent: string, draft: Draft & { voice: VoiceFile }) {
   const scores = new Map((readHistory(parent).rounds.at(-1)?.scores ?? []).map((s) => [s.loopId, s]));
   const loopSeconds = (ids: string[]) => Math.round(ids.reduce((t, l) => t + (span.get(l) ?? 0), 0));
   return {
-    video: { title: readPick(parent)?.option.title ?? parent, premise: brief.sentence, narrative: brief.narrative, factual: brief.factual, wpm: brief.wpm, totalSeconds: Math.round(draft.voice.track.duration) },
+    video: { title: storyTitle(parent) ?? parent, premise: brief.sentence, narrative: brief.narrative, factual: brief.factual, wpm: brief.wpm, totalSeconds: Math.round(draft.voice.track.duration) },
     seconds: REEL_SECONDS,
     newLineWords: REEL_NEW_LINE_WORDS,
     loops: story.loops.map((l) => ({
@@ -214,6 +214,10 @@ export async function cutReel(parent: string, o: ReelRun = {}): Promise<ReelCutR
   writeJson(storyPaths(child).brief, Brief.parse({ ...brief, id: child, format: "reel", minutes, notes: `Reel cut of ${parent}, built around ${cut.loopId}. ${cut.why}`.slice(0, 2000), createdAt: new Date().toISOString() }));
   const pick = readPick(parent);
   if (pick) writeJson(storyPaths(child).pick, { ...pick, option: { ...pick.option, title: cut.title } });
+  // a cut of Majed's own script carries its outline (the loops it keeps), with the Reel's title
+  const outline = readOutline(parent);
+  const kept = new Set(d.script.lines.map((l) => l.id.split(".")[0]!));
+  if (outline) writeJson(storyPaths(child).outline, { ...outline, title: cut.title, loops: outline.loops.filter((l) => kept.has(l.id)).length ? outline.loops.filter((l) => kept.has(l.id)) : outline.loops });
   const narrationHash = /([0-9a-f]{64})\.wav$/.exec(narration)![1]!;
   commit(child, {
     kind: "start",

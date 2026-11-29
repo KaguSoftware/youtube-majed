@@ -27,35 +27,51 @@ import {
   type ReviewRound,
   type ScriptLine,
 } from "@studio/schema";
-import { checkStory, type CheckReport } from "@studio/story";
+import { checkNarration, type CheckReport } from "@studio/story";
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callStep } from "./call";
-import { StoryError, briefForClaude, readBrief, readComments, readLoopMap, readNarration, readSteps, type RunOpts } from "./story";
+import { StoryError, briefForClaude, readBrief, readComments, readLoopMap, readNarration, readOutline, readSteps, type RunOpts } from "./story";
 import { typicalDurationMs } from "./usage";
 
 const now = () => new Date().toISOString();
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 
-function need(id: string) {
+/**
+ * The brief, the plan and the narration. A story Claude wrote has a loop map;
+ * a script Majed wrote himself (brief origin "mine") has an outline instead,
+ * and `loopmap` is null.
+ */
+export function need(id: string) {
   const brief = readBrief(id);
-  const loopmap = readLoopMap(id);
+  const loopmap = readLoopMap(id) ?? null;
+  const outline = brief.origin === "mine" ? (readOutline(id) ?? null) : null;
   const narration = readNarration(id);
-  if (!loopmap || !narration) throw new StoryError(`project "${id}" has no narration yet; pick an option first (\`pnpm story pick ${id} <A|B|C>\`)`);
-  return { brief, loopmap, narration };
+  if (!narration || (!loopmap && brief.origin !== "mine")) throw new StoryError(`project "${id}" has no narration yet; pick an option first (\`pnpm story pick ${id} <A|B|C>\`)`);
+  return { brief, loopmap, outline, narration };
+}
+
+/** The checks for this project's plan (loop checker, or the script checks for Majed's own script). */
+export function checkWith(plan: { brief: { minutes: number; wpm: number }; loopmap: Parameters<typeof checkNarration>[0]["loopmap"]; outline: Parameters<typeof checkNarration>[0]["outline"] }, narration: Parameters<typeof checkNarration>[1]): CheckReport {
+  return checkNarration(plan, narration, { budget: budgetOf(plan.brief), wpm: plan.brief.wpm });
+}
+
+/** What Claude sees of the plan: the loop map, or for Majed's own script its outline (and a word that the words are his). */
+export function planForClaude(plan: { brief: { origin: "claude" | "mine" }; loopmap: unknown; outline: unknown }) {
+  return plan.brief.origin === "mine" ? { loopmap: null, outline: plan.outline, ownScript: true } : { loopmap: plan.loopmap };
 }
 
 export const isLocked = (n: NarrationFile, line: ScriptLine) => Boolean(n.lockedAt) || line.locked;
 
 /** What the reviewers and the rewrite step see of the narration. */
-function narrationForClaude(n: NarrationFile) {
+export function narrationForClaude(n: NarrationFile) {
   return { loops: n.loops.map((l) => ({ id: l.id, lines: l.lines.map(({ sources: _s, locked, ...rest }) => ({ ...rest, locked: locked || Boolean(n.lockedAt) })) })) };
 }
 
 export function check(id: string): CheckReport {
-  const { brief, loopmap, narration } = need(id);
-  return checkStory(loopmap, narration, { budget: budgetOf(brief), wpm: brief.wpm });
+  const plan = need(id);
+  return checkWith(plan, plan.narration);
 }
 
 export const readHistory = (id: string) => readJson(storyPaths(id).reviewHistory, ReviewHistoryFile) ?? { version: 1 as const, rounds: [] };
@@ -85,10 +101,11 @@ function lineChecks(n: NarrationFile) {
 export type ReviewResult = { round: ReviewRound; skipped: boolean; flagged: string[] };
 
 export async function review(id: string, o: RunOpts = {}): Promise<ReviewResult> {
-  const { brief, loopmap, narration } = need(id);
+  const plan = need(id);
+  const { brief, narration } = plan;
   if (narration.lockedAt) throw new StoryError(`the script is locked; unlock it to review again`);
   const p = storyPaths(id);
-  const input = { brief: briefForClaude(brief), loopmap, narration: narrationForClaude(narration) };
+  const input = { brief: briefForClaude(brief), ...planForClaude(plan), narration: narrationForClaude(narration) };
   const inputHash = hash(input);
   const steps = readSteps(id);
   const history = readHistory(id);
@@ -244,7 +261,7 @@ export function flaggedLines(id: string): string[] {
 // ---------------------------------------------------------------- rewrite (directed, and the fix loop)
 
 /** The fact-checker's verdicts, so a rewrite never brings back a claim it rejected (latest round). */
-function factsForRewrite(id: string) {
+export function factsForRewrite(id: string) {
   const f = readJson(join(storyPaths(id).reviewDir, "factcheck.json"), FactCheckOutput);
   if (!f || f.mode !== "facts") return null;
   return {
@@ -261,7 +278,8 @@ function withLines(n: NarrationFile, lines: RewriteLine[]): NarrationFile {
 type RewriteLine = { id: string; text: string; energy: number; delivery: string; beats: ScriptLine["beats"]; plants: string[]; payoffs: string[] };
 
 async function runRewrite(id: string, lineIds: string[], direction: string, o: RunOpts) {
-  const { brief, loopmap, narration } = need(id);
+  const plan = need(id);
+  const { brief, narration } = plan;
   if (narration.lockedAt) throw new StoryError(`the script is locked; unlock it before rewriting`);
   const lines = new Map(allLines(narration).map((l) => [l.id, l]));
   const unknown = lineIds.filter((l) => !lines.has(l));
@@ -273,11 +291,10 @@ async function runRewrite(id: string, lineIds: string[], direction: string, o: R
   const ids = [...lineIds].sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
   // loop-check errors the rewrite would add (problems already in the script don't count against it)
-  const opts = { budget: budgetOf(brief), wpm: brief.wpm };
   const key = (f: { code: string; loopId?: string; lineIds: string[] }) => `${f.code}|${f.loopId ?? ""}|${f.lineIds.join(",")}`;
-  const before = new Set(checkStory(loopmap, narration, opts).findings.filter((f) => f.level === "error").map(key));
+  const before = new Set(checkWith(plan, narration).findings.filter((f) => f.level === "error").map(key));
   const added = (r: { lines: RewriteLine[] }) =>
-    checkStory(loopmap, withLines(narration, r.lines), opts)
+    checkWith(plan, withLines(narration, r.lines))
       .findings.filter((f) => f.level === "error" && !before.has(key(f)))
       .map((f) => `loop checker: ${f.message}`);
 
@@ -285,7 +302,7 @@ async function runRewrite(id: string, lineIds: string[], direction: string, o: R
   const out = await callStep({
     project: id,
     step: "rewrite",
-    input: { brief: briefForClaude(brief), loopmap, narration: narrationForClaude(narration), factcheck: factsForRewrite(id), lineIds: ids, direction },
+    input: { brief: briefForClaude(brief), ...planForClaude(plan), narration: narrationForClaude(narration), factcheck: factsForRewrite(id), lineIds: ids, direction },
     signal: o.signal,
     onAttempt: (attempt) => o.progress?.({ step: "rewrite", phase: "attempt", attempt }),
     check: (r) => {

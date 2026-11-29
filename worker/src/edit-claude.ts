@@ -30,9 +30,9 @@ import { ensureVersions } from "./versions";
 
 const optionsDir = (id: string) => join(projectPaths(id).dir, "edits", "options");
 
-type Base = { head: Version; draft: ReturnType<typeof loadDraft>; times: Map<string, { start: number; end: number; words: number }>; video: unknown; headfakes: Set<string> };
+export type Base = { head: Version; draft: ReturnType<typeof loadDraft>; times: Map<string, { start: number; end: number; words: number }>; video: unknown; headfakes: Set<string> };
 
-function base(id: string): Base {
+export function base(id: string): Base {
   const head = ensureVersions(id);
   const draft = loadDraft(id, head);
   const story = loadStory(id);
@@ -40,7 +40,7 @@ function base(id: string): Base {
   return { head, draft, times: story.times, video: story.video, headfakes };
 }
 
-function ctxFor(d: Draft, extraWords: Record<string, number> = {}): Ctx {
+export function ctxFor(d: Draft, extraWords: Record<string, number> = {}): Ctx {
   return {
     cast: new Set(Object.keys(d.scenes.cast)),
     sfx: sfxVocabulary(),
@@ -70,10 +70,10 @@ function loadStoryLines(b: Base): [string, string[]][] {
   return (b.draft.narration?.loops.flatMap((l) => l.lines) ?? []).map((l) => [l.id, l.beats]);
 }
 
-const common = (b: Base) => ({ video: b.video, cast: b.draft.scenes.cast, library: libraryForClaude(), sfx: sfxVocabulary() });
+export const common = (b: Base) => ({ video: b.video, cast: b.draft.scenes.cast, library: libraryForClaude(), sfx: sfxVocabulary() });
 
 /** A draft scene through the storyboard step's checks. undefined + problems when code cannot make it valid. */
-function normalise(d: DraftScene, lineIds: string[], ctx: Ctx, headfakes: Set<string>): { shot?: Shot; flags: string[]; problems: string[] } {
+export function normalise(d: DraftScene, lineIds: string[], ctx: Ctx, headfakes: Set<string>): { shot?: Shot; flags: string[]; problems: string[] } {
   const slot = normaliseShot(d, lineIds, ctx);
   if (slot.shot) {
     const one = [slot];
@@ -88,7 +88,7 @@ function normalise(d: DraftScene, lineIds: string[], ctx: Ctx, headfakes: Set<st
  * camera repeats swapped, recent-video combos given another camera, repeated
  * pictures flagged. Returns the cameras to use and the flags, per scene id.
  */
-function guard(id: string, d: Draft, touched: string[], startOf: (lineId: string) => number, headfakes: Set<string>): Map<string, { camera: string; flags: string[] }> {
+export function guard(id: string, d: Draft, touched: string[], startOf: (lineId: string) => number, headfakes: Set<string>): Map<string, { camera: string; flags: string[] }> {
   const slots: Slot[] = d.scenes.scenes.map((s) => ({ lineIds: s.lineIds, shot: structuredClone(s) as Shot, problems: [], flags: [], why: "" }));
   const at = (s: Slot) => startOf(s.lineIds[0]!);
   const before = slots.map((s) => s.shot!.camera);
@@ -107,7 +107,7 @@ function guard(id: string, d: Draft, touched: string[], startOf: (lineId: string
 }
 
 const stamp = () => new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
-const body = (shot: Shot) => {
+export const body = (shot: Shot) => {
   const { lineIds: _l, ...rest } = shot;
   return rest as Omit<Scene, "id" | "lineIds">;
 };

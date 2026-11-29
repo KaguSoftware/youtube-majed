@@ -104,6 +104,8 @@ export const Brief = z
     wpm: z.number().min(100).max(240).default(LEGACY_WPM),
     /** Extra direction for the writer (tone, audience, must-include). Optional. */
     notes: z.string().max(2000).default(""),
+    /** Who wrote the words: "claude" (options, loop map, narration) or "mine" (Majed pasted his own script, story/source.txt). */
+    origin: z.enum(["claude", "mine"]).default("claude"),
     createdAt: z.iso.datetime(),
   })
   .superRefine((b, ctx) => {
@@ -266,6 +268,70 @@ export const RewriteOutput = z
   })
   .superRefine((r, ctx) => uniqueIds(r.lines, "line", ["lines"], ctx));
 export type RewriteOutput = z.infer<typeof RewriteOutput>;
+
+/**
+ * "I have a script" (step import): Claude lays Majed's own script out as
+ * sections and lines without changing a word (code joins the lines back and
+ * compares them with what he pasted, whitespace aside), and suggests each
+ * line's energy, delivery and beats. Code gives the ids.
+ */
+export const ImportOutput = z.strictObject({
+  title: z.string().min(1).max(80).describe("A working title for the video, taken from the script (its own words where possible)"),
+  loops: z
+    .array(
+      z.strictObject({
+        title: z.string().min(1).max(60).describe("A 2–5 word label for this section, for the tension graph"),
+        question: z.string().describe('What this section leaves the viewer wondering, in a few words; "" if nothing'),
+        lines: z
+          .array(
+            z.strictObject({
+              text: z.string().trim().min(1).describe("A piece of the script, copied character for character. One breath, usually 4–18 words"),
+              energy: Energy.describe("1 calm/hushed … 3 normal storytelling … 5 peak reveal (use 5 rarely)"),
+              delivery: z.string().describe('A short performance note, e.g. "hushed, slow" or "deadpan"'),
+              beats: z.array(Beat).describe('What the line does: "question", "turn", "headfake" (a reveal), "rehook", "stakes"; [] for plain story. Never "plant"'),
+            }),
+          )
+          .min(1),
+      }),
+    )
+    .min(1)
+    .max(40),
+});
+export type ImportOutput = z.infer<typeof ImportOutput>;
+
+/**
+ * story/outline.json: what a script Majed wrote himself has instead of a loop
+ * map. Derived from his words by the import step; nothing in it was written
+ * into the script. The storyboard, the tension graph and the checks read the
+ * section titles and questions from here.
+ */
+export const OutlineFile = z.strictObject({
+  version: z.literal(1),
+  title: z.string().min(1),
+  loops: z.array(z.strictObject({ id: LoopId, title: z.string().min(1), question: z.string() })).min(1),
+  createdAt: z.iso.datetime(),
+});
+export type OutlineFile = z.infer<typeof OutlineFile>;
+
+/**
+ * The prompt box on the script (step revise): one plain-words instruction over
+ * the whole script. Claude returns only what changes; code checks the ids and
+ * builds a proposal Majed accepts all at once or line by line.
+ */
+export const ReviseChange = z.strictObject({
+  kind: z.enum(["change", "add", "remove"]),
+  line: z.string().describe('change/remove: the line id. add: the id of the line the new line goes after ("" = before the first line of the script)'),
+  text: z.string().describe('change/add: the new text, exactly as the narrator says it. remove: ""'),
+  energy: Energy,
+  delivery: z.string(),
+  beats: z.array(Beat).describe("What the line does in its loop ([] for plain story)"),
+});
+export type ReviseChange = z.infer<typeof ReviseChange>;
+export const ReviseOutput = z.strictObject({
+  changes: z.array(ReviseChange).min(1).max(80).describe("Only the lines that change, are added or are removed, in script order"),
+  note: z.string().min(1).describe("One or two sentences on what you changed and where"),
+});
+export type ReviseOutput = z.infer<typeof ReviseOutput>;
 
 // ---------------------------------------------------------------- narration file (what the editor edits)
 
@@ -443,7 +509,7 @@ export type ReviewHistoryFile = z.infer<typeof ReviewHistoryFile>;
 
 // ---------------------------------------------------------------- run bookkeeping
 
-export const StepName = z.enum(["options", "loopmap", "narration", "rewrite", "factcheck", "critic", "cast", "storyboard", "regenerate", "beat", "fixscenes", "reelcut", "customshot"]);
+export const StepName = z.enum(["options", "loopmap", "narration", "rewrite", "factcheck", "critic", "cast", "storyboard", "regenerate", "beat", "fixscenes", "reelcut", "customshot", "import", "revise", "revisescenes"]);
 export type StepName = z.infer<typeof StepName>;
 
 /** projects/<id>/usage.jsonl: one line per `claude -p` call. */
@@ -468,6 +534,65 @@ export const UsageRecord = z.strictObject({
   sessionId: z.string().nullable(),
 });
 export type UsageRecord = z.infer<typeof UsageRecord>;
+
+/**
+ * projects/<id>/prompts.json: the prompt box's instructions and their proposals.
+ * Nothing changes until Majed accepts (all, or item by item).
+ */
+const LineState = z.strictObject({ text: z.string(), energy: Energy, delivery: z.string() });
+export const PromptItem = z.strictObject({
+  /** c1, c2… in the order shown */
+  key: z.string(),
+  status: z.enum(["open", "accepted", "rejected"]),
+  /** script: a line change */
+  line: z
+    .strictObject({
+      kind: z.enum(["change", "add", "remove"]),
+      /** change/remove: the line; add: the line it goes after ("" = first) */
+      id: z.string(),
+      before: LineState.nullable(),
+      after: LineState.nullable(),
+      beats: z.array(Beat).default([]),
+      /** add: the id it was given when accepted */
+      newId: z.string().nullable().default(null),
+    })
+    .nullable()
+    .default(null),
+  /** scenes: a scene replaced, as readable summaries, plus the edit operation that does it */
+  scene: z
+    .strictObject({
+      id: z.string(),
+      lineIds: z.array(z.string()),
+      before: z.string(),
+      after: z.string(),
+      /** "camera: static → slow push", one per changed field */
+      changes: z.array(z.string()),
+      flags: z.array(z.string()),
+      op: z.unknown(),
+    })
+    .nullable()
+    .default(null),
+});
+export type PromptItem = z.infer<typeof PromptItem>;
+export const PromptEntry = z.strictObject({
+  n: z.int().positive(),
+  scope: z.enum(["script", "scenes"]),
+  direction: z.string().min(1),
+  /** line ids or scene ids it was narrowed to; [] = Claude decides */
+  focus: z.array(z.string()).default([]),
+  status: z.enum(["proposed", "accepted", "partly", "rejected", "stale"]),
+  note: z.string(),
+  items: z.array(PromptItem),
+  /** script: narration updatedAt it was made against; scenes: the version */
+  base: z.string(),
+  /** what accepting did ("re-voiced L3.4 and L3.5, version 12") */
+  result: z.string().default(""),
+  at: z.iso.datetime(),
+  decidedAt: z.iso.datetime().nullable().default(null),
+});
+export type PromptEntry = z.infer<typeof PromptEntry>;
+export const PromptLog = z.strictObject({ version: z.literal(1), entries: z.array(PromptEntry) });
+export type PromptLog = z.infer<typeof PromptLog>;
 
 /** projects/<id>/steps.json: finished steps and the inputs they ran on, so a rerun skips them. */
 export const StepsFile = z.strictObject({

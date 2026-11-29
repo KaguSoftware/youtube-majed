@@ -17,7 +17,8 @@ export type TensionGraph = {
   gaps: { start: number; end: number; long: boolean }[];
 };
 
-export function tensionGraph(map: LoopMapOutput, report: CheckReport, maxGap = 20): TensionGraph {
+/** `map` is the loop map, or the outline of a script Majed wrote himself: only the loops' ids and titles are read. */
+export function tensionGraph(map: { loops: readonly Pick<LoopMapOutput["loops"][number], "id" | "title">[] }, report: CheckReport, maxGap = 20): TensionGraph {
   const n = Math.max(1, map.loops.length - 1);
   const points: TensionPoint[] = [];
   const loops: TensionGraph["loops"] = [];

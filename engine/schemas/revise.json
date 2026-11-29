@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "properties": {
+    "changes": {
+      "minItems": 1,
+      "maxItems": 80,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change",
+              "add",
+              "remove"
+            ]
+          },
+          "line": {
+            "type": "string",
+            "description": "change/remove: the line id. add: the id of the line the new line goes after (\"\" = before the first line of the script)"
+          },
+          "text": {
+            "type": "string",
+            "description": "change/add: the new text, exactly as the narrator says it. remove: \"\""
+          },
+          "energy": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "delivery": {
+            "type": "string"
+          },
+          "beats": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "stakes",
+                "question",
+                "plant",
+                "turn",
+                "headfake",
+                "rehook"
+              ]
+            },
+            "description": "What the line does in its loop ([] for plain story)"
+          }
+        },
+        "required": [
+          "kind",
+          "line",
+          "text",
+          "energy",
+          "delivery",
+          "beats"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Only the lines that change, are added or are removed, in script order"
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One or two sentences on what you changed and where"
+    }
+  },
+  "required": [
+    "changes",
+    "note"
+  ],
+  "additionalProperties": false
+}

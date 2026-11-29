@@ -1,4 +1,4 @@
-import { VoiceFile, ValidationError, formatIssues, type Result } from "@studio/schema";
+import { BUILTIN_VOICE, VoiceChoiceFile, VoiceFile, ValidationError, formatIssues, type Result, type VoiceId } from "@studio/schema";
 import type { z } from "zod";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -24,6 +24,8 @@ export type ProjectPaths = {
   narration: string;
   /** retakes the user asked for, kept so a later full run does not undo them */
   overrides: string;
+  /** the narrator picked for the project (voice-choice.json); missing means the built-in voice */
+  voiceChoice: string;
   /** where script.json is read from: projects/<id>/ once the story engine writes it, else the sample */
   scriptJson: string;
   /** remotion/public/projects/<id>/, where Remotion serves the audio from */
@@ -42,6 +44,7 @@ export function projectPaths(id: string): ProjectPaths {
     voiceJson: join(audioDir, "voice.json"),
     narration: join(audioDir, "narration.wav"),
     overrides: join(audioDir, "overrides.json"),
+    voiceChoice: join(audioDir, "voice-choice.json"),
     scriptJson: existsSync(own) ? own : join(REPO_DIR, "remotion", "samples", id, "script.json"),
     publicDir: join(REPO_DIR, "remotion", "public", "projects", id),
   };
@@ -76,6 +79,24 @@ export function syncAudio(id: string, o: { track?: "narration" | "mix" } = {}): 
     voice.track.file = "mix.wav";
     writeFileSync(join(p.publicDir, "voice.json"), JSON.stringify(voice, null, 2) + "\n");
   }
+}
+
+/** The narrator picked for a project: voice-choice.json, else the built-in voice. An unreadable file counts as not picked. */
+export function readVoiceChoice(id: string): VoiceId {
+  const { voiceChoice } = projectPaths(id);
+  if (!existsSync(voiceChoice)) return BUILTIN_VOICE;
+  try {
+    const r = VoiceChoiceFile.safeParse(JSON.parse(readFileSync(voiceChoice, "utf8")));
+    return r.success ? r.data.voice : BUILTIN_VOICE;
+  } catch {
+    return BUILTIN_VOICE;
+  }
+}
+
+export function writeVoiceChoice(id: string, voice: VoiceId): void {
+  const { audioDir, voiceChoice } = projectPaths(id);
+  mkdirSync(audioDir, { recursive: true });
+  writeFileSync(voiceChoice, JSON.stringify({ version: 1, voice } satisfies VoiceChoiceFile, null, 2) + "\n");
 }
 
 /** Reads and validates projects/<id>/audio/voice.json. `undefined` data when the project has not been voiced. */
@@ -117,6 +138,12 @@ export type StoryPaths = {
   runsDir: string;
   /** the locked script, in the voice step's format */
   scriptJson: string;
+  /** the script Majed pasted, exactly as he wrote it (brief origin "mine") */
+  source: string;
+  /** what his own script has instead of a loop map: a title and section labels (OutlineFile) */
+  outline: string;
+  /** the prompt box's instructions and proposals (PromptLog) */
+  prompts: string;
 };
 
 export function storyPaths(id: string): StoryPaths {
@@ -136,6 +163,9 @@ export function storyPaths(id: string): StoryPaths {
     usage: join(dir, "usage.jsonl"),
     runsDir: join(dir, "runs"),
     scriptJson: join(dir, "script.json"),
+    source: join(story, "source.txt"),
+    outline: join(story, "outline.json"),
+    prompts: join(dir, "prompts.json"),
   };
 }
 

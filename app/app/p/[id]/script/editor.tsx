@@ -1,13 +1,14 @@
 "use client";
 import { allLines, countWords, NarrationFile, type Comment, type ScriptLine, type Source } from "@studio/schema";
-import { checkStory, tensionGraph, type Finding } from "@studio/story";
+import { checkNarration, tensionGraph, type Finding } from "@studio/story";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { JobError, JobProgress } from "@/components/job-progress";
+import { PromptBox } from "@/components/prompt-box";
 import { ReviewScores } from "@/components/review-scores";
 import { TensionGraph } from "@/components/tension-graph";
-import { button, field, paperButton } from "@/components/ui";
+import { button, paperButton } from "@/components/ui";
 import { UsageLine } from "@/components/usage-line";
 import { call, JobResponse, type ProjectDetail } from "@/lib/api";
 import { clock } from "@/lib/format";
@@ -25,16 +26,16 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
   const [save, setSave] = useState<Save>({ state: "saved" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [direction, setDirection] = useState("");
-  const [pending, setPending] = useState<{ lineIds: string[]; direction: string } | null>(null);
+  const [seed, setSeed] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [showDecided, setShowDecided] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = useRef(false);
-  const directionRef = useRef<HTMLInputElement>(null);
 
   const scriptLocked = Boolean(draft.lockedAt);
-  const loopmap = p.loopmap!;
+  // a story Claude wrote has a loop map; Majed's own script has the outline derived from it
+  const mine = p.brief.origin === "mine";
+  const plan = useMemo(() => p.loopmap ?? p.outline ?? { loops: draft.loops.map((l) => ({ id: l.id, title: l.id, question: "" })) }, [p.loopmap, p.outline, draft.loops]);
 
   // A newer narration from the worker (an accepted comment, a lock) replaces the draft unless there are unsaved edits.
   useEffect(() => {
@@ -71,8 +72,8 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
   }, []);
 
   // ---- live checks
-  const report = useMemo(() => checkStory(loopmap, draft, { budget: p.budget, wpm: p.wpm }), [loopmap, draft, p.budget, p.wpm]);
-  const graph = useMemo(() => tensionGraph(loopmap, report), [loopmap, report]);
+  const report = useMemo(() => checkNarration({ loopmap: p.loopmap, outline: p.outline }, draft, { budget: p.budget, wpm: p.wpm }), [p.loopmap, p.outline, draft, p.budget, p.wpm]);
+  const graph = useMemo(() => tensionGraph(plan, report), [plan, report]);
   const order = useMemo(() => allLines(draft).map((l) => l.id), [draft]);
   const text = useMemo(() => new Map(allLines(draft).map((l) => [l.id, l.text])), [draft]);
   const linesById = useMemo(() => new Map(allLines(draft).map((l) => [l.id, l])), [draft]);
@@ -184,17 +185,10 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
   const setLineLocks = (locked: boolean) => {
     for (const id of selectedIds) edit(id, { locked });
   };
-  const rewrite = (ids: string[], dir: string) =>
-    run(async () => {
-      await call(`/projects/${p.id}/rewrite`, JobResponse, { body: { lineIds: ids, direction: dir } });
-      setPending({ lineIds: ids, direction: dir });
-      setDirection("");
-      await reload();
-    });
+  // a reviewer's finding becomes an instruction for the prompt box, narrowed to its lines
   const startRewriteFrom = (c: Comment) => {
     setSelected(new Set(c.lineIds));
-    setDirection(c.message || c.title);
-    setTimeout(() => directionRef.current?.focus(), 0);
+    setSeed({ text: c.message || c.title, nonce: Date.now() });
   };
   const job = (path: string) => run(async () => { await call(`/projects/${p.id}/${path}`, JobResponse, { body: {} }); await reload(); });
   const lock = (force = false) =>
@@ -206,15 +200,12 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
     });
   const unlock = () => run(async () => { const r = await call(`/projects/${p.id}/unlock`, Saved, { body: {} }); setDraft(r.narration); await reload(); });
 
-  useEffect(() => {
-    if (pending && !active.some((j) => j.kind === "rewrite")) setPending(null);
-  }, [active, pending]);
-
   const cancel = (j: { id: string }) => void call(`/jobs/${j.id}/cancel`, JobResponse, { body: {} }).catch(() => {});
+  // the prompt box shows its own instructions' progress; the bar at the top shows the rest
+  const pageJobs = active.filter((j) => j.kind !== "revise" && j.kind !== "promptapply");
   const errors = report.findings.filter((f) => f.level === "error");
   const warnings = report.findings.filter((f) => f.level === "warning");
   const canLock = !errors.length && !openBlockers.length;
-  const pendingAnchor = pending ? [...pending.lineIds].sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1) : undefined;
 
   return (
     <div className="mx-auto max-w-[1440px] px-6 pb-40 pt-8">
@@ -231,9 +222,9 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
         </p>
       </div>
 
-      {(active.length > 0 || lastFinished?.status === "failed" || error) && (
+      {(pageJobs.length > 0 || lastFinished?.status === "failed" || error) && (
         <div className="sticky top-14 z-20 -mx-6 mt-4 space-y-3 border-b border-hairline bg-room/95 px-6 py-3 backdrop-blur-[2px]">
-          <JobProgress jobs={active} onCancel={cancel} />
+          <JobProgress jobs={pageJobs} onCancel={cancel} />
           {!active.length && <JobError job={lastFinished} />}
           {error && <p role="alert" className="whitespace-pre-wrap text-sm text-danger">{error}</p>}
         </div>
@@ -252,7 +243,7 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
             </div>
           )}
           {draft.loops.map((loop) => {
-            const plan = loopmap.loops.find((l) => l.id === loop.id);
+            const section = plan.loops.find((l) => l.id === loop.id);
             const stats = report.loops.find((l) => l.loopId === loop.id);
             const over = stats && stats.words > stats.budget * 1.1;
             return (
@@ -260,8 +251,8 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
                 <header className="mb-2 grid grid-cols-[4.25rem_minmax(0,1fr)_auto] gap-x-3 border-b border-paper-edge px-2 pb-2">
                   <h2 id={`h-${loop.id}`} className="tabular pt-0.5 text-sm font-bold text-ink">{loop.id}</h2>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-ink">{plan?.title}</p>
-                    {plan && <p className="mt-0.5 text-xs text-ink-muted">Asks: {plan.question}</p>}
+                    <p className="text-sm font-semibold text-ink">{section?.title}</p>
+                    {section?.question && <p className="mt-0.5 text-xs text-ink-muted">{mine ? "Leaves open" : "Asks"}: {section.question}</p>}
                   </div>
                   {stats && (
                     <p className={`tabular pt-0.5 text-xs ${over ? "font-semibold text-danger-ink" : "text-ink-muted"}`}>
@@ -286,15 +277,6 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
                     {anchored.get(line.id)?.map((c) => (
                       <CommentBlock key={c.id} comment={c} current={linesById} scriptLocked={scriptLocked} busy={busy} onDecide={decide} onRewrite={startRewriteFrom} />
                     ))}
-                    {pending && pendingAnchor === line.id && (
-                      <div role="status" className="my-2 ml-[4.75rem] mr-2 overflow-hidden rounded-md bg-paper-shade px-4 py-3 ring-1 ring-inset ring-paper-edge">
-                        <p className="text-xs font-semibold text-ink">↻ Claude is rewriting {pending.lineIds.join(", ")}</p>
-                        <p className="mt-0.5 text-sm text-ink-muted">“{pending.direction}”</p>
-                        <div className="mt-2.5 h-0.5 overflow-hidden rounded-full bg-paper-edge" aria-hidden>
-                          <div className="h-full w-2/5 rounded-full bg-ink/60" style={{ animation: "sweep 1.8s var(--ease-out-quart) infinite" }} />
-                        </div>
-                      </div>
-                    )}
                   </Fragment>
                 ))}
               </section>
@@ -304,6 +286,22 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
 
         {/* ---------------- the rail */}
         <aside aria-label="Checks and review" className="space-y-8 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
+          <PromptBox
+            projectId={p.id}
+            scope="script"
+            focus={selectedIds}
+            focusLabel={selectedIds.length > 3 ? `${selectedIds[0]}–${selectedIds.at(-1)}` : selectedIds.join(", ")}
+            onClearFocus={() => setSelected(new Set())}
+            jobs={active}
+            finishedId={lastFinished?.id}
+            onChanged={reload}
+            onJump={jump}
+            prepare={() => flush()}
+            seed={seed}
+            examples={selectedIds.length ? "“Make these hit harder”, “shorter”, “add a joke here”" : "“Make it feel more tense”, “the ending should hit harder”, “cut the middle by a third”"}
+            blocked={selectedLocked.length ? `${selectedLocked.join(", ")} locked: unlock ${selectedLocked.length === 1 ? "it" : "them"} first, or clear the selection` : undefined}
+          />
+
           <section aria-labelledby="graph-h">
             <div className="flex items-baseline justify-between">
               <h2 id="graph-h" className="eyebrow text-faint">Tension</h2>
@@ -338,8 +336,8 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
           </section>
 
           <section aria-labelledby="checks-h">
-            <h2 id="checks-h" className="eyebrow text-faint">Loop checks</h2>
-            {!report.findings.length && <p className="mt-2 text-sm text-ok">✓ Every loop has stakes, a question, a fair head fake and a rehook, and no gap over 20 s.</p>}
+            <h2 id="checks-h" className="eyebrow text-faint">{mine ? "Checks" : "Loop checks"}</h2>
+            {!report.findings.length && <p className="mt-2 text-sm text-ok">{mine ? "✓ Ready for the voice, and no stretch over 20 s without an open question." : "✓ Every loop has stakes, a question, a fair head fake and a rehook, and no gap over 20 s."}</p>}
             <ul className="mt-2 space-y-1.5">
               {[...errors, ...warnings].map((f, i) => (
                 <li key={i}>
@@ -410,11 +408,7 @@ export function ScriptEditor({ initial }: { initial: ProjectDetail }) {
             <button type="button" onClick={() => setLineLocks(selectedLocked.length !== selectedIds.length)} className={button.quiet}>{selectedLocked.length === selectedIds.length ? "Unlock lines" : "Lock lines"}</button>
             <button type="button" onClick={() => setSelected(new Set())} className={`${button.quiet} ml-auto`}>Clear <span className="text-faint">esc</span></button>
           </div>
-          <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (direction.trim()) void rewrite(selectedIds, direction.trim()); }}>
-            <label htmlFor="direction" className="sr-only">Rewrite direction</label>
-            <input ref={directionRef} id="direction" value={direction} onChange={(e) => setDirection(e.target.value)} placeholder={selectedLocked.length ? `${selectedLocked.join(", ")} locked: unlock to rewrite` : "Rewrite with direction: “make this the shocking reveal”, “add a joke”, “shorter”"} disabled={selectedLocked.length > 0} className={`${field} py-2`} />
-            <button type="submit" disabled={!direction.trim() || busy || selectedLocked.length > 0 || active.length > 0} className={button.primary}>Rewrite</button>
-          </form>
+          <p className="mt-2 text-xs text-faint">Instructions in the box beside the script now apply to these lines only.</p>
         </div>
       )}
     </div>

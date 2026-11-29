@@ -31,6 +31,7 @@ import {
   VoiceFile,
   formatIssues,
   validateProject,
+  voiceIdOf,
   type EditOp,
   type Version,
 } from "@studio/schema";
@@ -96,7 +97,7 @@ export function linesToVoice(d: Draft, voice: VoiceFile): string[] {
     .map((l) => l.id);
 }
 
-async function voiceLines(id: string, d: Draft, ids: string[], o: { signal?: AbortSignal; report: (p: JobProgress) => void }): Promise<Map<string, { key: string; generated: boolean; status: string }>> {
+async function voiceLines(id: string, d: Draft, ids: string[], o: { voice: VoiceFile; signal?: AbortSignal; report: (p: JobProgress) => void }): Promise<Map<string, { key: string; generated: boolean; status: string }>> {
   const out = new Map<string, { key: string; generated: boolean; status: string }>();
   if (!ids.length) return out;
   const base = audioUrl();
@@ -106,10 +107,12 @@ async function voiceLines(id: string, d: Draft, ids: string[], o: { signal?: Abo
     o.report({ label: "Voicing the changed lines", done: i, total: ids.length, detail: lineId });
     const line = d.script.lines.find((l) => l.id === lineId)!;
     const ov = d.overrides[lineId];
+    // the voice the track was made with, so an edited line sounds like the lines around it
+    const reference = voiceIdOf(o.voice);
     const res = await fetch(`${base}/line`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ outDir: projectPaths(id).audioDir, id: lineId, text: line.text, energy: ov?.energy ?? line.energy, ...(ov?.seed === undefined ? {} : { seed: ov.seed }) }),
+      body: JSON.stringify({ outDir: projectPaths(id).audioDir, id: lineId, text: line.text, energy: ov?.energy ?? line.energy, reference, ...(ov?.seed === undefined ? {} : { seed: ov.seed }) }),
       signal: AbortSignal.any([AbortSignal.timeout(10 * 60_000), ...(o.signal ? [o.signal] : [])]),
     });
     if (!res.ok) throw new EditError(`the audio service could not voice ${lineId}: ${(await res.text()).slice(0, 400)}`);
@@ -182,7 +185,7 @@ export async function applyEdit(id: string, request: unknown, o: EditOptions = {
   // 1. voice
   const tv = Date.now();
   const need = linesToVoice(draft, base.voice);
-  const takes = await voiceLines(id, draft, need, { signal: o.signal, report });
+  const takes = await voiceLines(id, draft, need, { voice: base.voice, signal: o.signal, report });
   const voiceMs = Date.now() - tv;
 
   // 2. the track, only when what it is made of changed

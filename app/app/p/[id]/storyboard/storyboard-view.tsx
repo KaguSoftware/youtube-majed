@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { JobError, JobProgress } from "@/components/job-progress";
 import { JobBar, StepHead } from "@/components/step-head";
+import { PromptBox } from "@/components/prompt-box";
 import { VarietyPanel } from "@/components/variety-panel";
 import { button } from "@/components/ui";
 import { call, ScenesState, StoryboardState, type ProjectDetail } from "@/lib/api";
@@ -24,6 +25,7 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
   const { project: p, active, lastFinished, reload } = useProject(initial);
   const [scenes, setScenes] = useState<Scenes | null>(null);
   const [report, setReport] = useState<Report | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -53,7 +55,15 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
     }
     return [...m];
   }, [scenes]);
-  const title = (loop: string) => p.loopmap?.loops.find((l) => l.id === loop)?.title;
+  const title = (loop: string) => p.loopmap?.loops.find((l) => l.id === loop)?.title ?? p.outline?.loops.find((l) => l.id === loop)?.title;
+  const toggle = (sid: string) => setPicked((x) => (x.includes(sid) ? x.filter((y) => y !== sid) : [...x, sid]));
+  const jump = (ids: string[]) => {
+    const el = document.getElementById(`scene-${ids[0]}`);
+    el?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    el?.classList.remove("flash");
+    void el?.offsetWidth;
+    el?.classList.add("flash");
+  };
   const mood = (loop: string) => report?.music.find((m) => m.loopId === loop)?.mood;
   const revealAt = useMemo(() => new Set(report?.reveals.map((r) => r.lineId)), [report]);
   const open = report?.flags.filter((f) => !f.fixed && f.kind !== "mapped") ?? [];
@@ -71,7 +81,7 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
       </StepHead>
 
       <JobBar live={busy || Boolean(error) || lastFinished?.status === "failed"}>
-        <JobProgress jobs={active} onCancel={cancel} />
+        <JobProgress jobs={active.filter((j) => j.kind !== "revisescenes" && j.kind !== "promptapply")} onCancel={cancel} />
         {!busy && <JobError job={lastFinished} />}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </JobBar>
@@ -124,8 +134,10 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
             </details>
           )}
 
-          <section aria-labelledby="scenes-h" className="mt-14">
+          <div className="mt-14 grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <section aria-labelledby="scenes-h" className="min-w-0">
             <h2 id="scenes-h" className="text-lg font-semibold">Scenes by loop</h2>
+            <p className="mt-1 text-sm text-muted">Pick scene ids to narrow an instruction to them.</p>
             <div className="mt-6 space-y-10">
               {byLoop.map(([loop, list]) => (
                 <div key={loop}>
@@ -136,15 +148,18 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
                   </h3>
                   <ol className="mt-2 divide-y divide-hairline border-y border-hairline text-sm">
                     {list.map((s) => (
-                      <li key={s.id} className="grid grid-cols-[3rem_5.5rem_1fr] gap-x-4 gap-y-0.5 py-2 md:grid-cols-[3rem_5.5rem_11rem_1fr_9rem]">
-                        <span className="tabular font-semibold">{s.id}</span>
+                      <li key={s.id} id={`scene-${s.id}`} className={`grid grid-cols-[3rem_5.5rem_1fr] gap-x-4 gap-y-0.5 py-2 transition-colors duration-150 xl:grid-cols-[3rem_5.5rem_11rem_1fr_9rem] ${picked.includes(s.id) ? "bg-lifted" : ""}`}>
+                        <button type="button" aria-pressed={picked.includes(s.id)} onClick={() => toggle(s.id)} aria-label={`${s.id}${picked.includes(s.id) ? ", selected for the next instruction" : ""}`} title={picked.includes(s.id) ? "Selected for the next instruction" : "Select for the next instruction"} className={`tabular -ml-1 self-start rounded px-1 text-left font-semibold hover:bg-raised ${picked.includes(s.id) ? "text-accent" : "text-text"}`}>
+                          {picked.includes(s.id) && <span aria-hidden>✓ </span>}
+                          {s.id}
+                        </button>
                         <span className="tabular text-faint">{s.lineIds.length > 1 ? `${s.lineIds[0]} to ${s.lineIds.at(-1)!.split(".")[1]}` : s.lineIds[0]}</span>
                         <span className="text-text">{words(s.bg)}<span className="text-faint"> · {words(s.grade)}</span></span>
                         <span className="text-muted">
                           {s.chars.length ? s.chars.map((c) => `${scenes.cast[c.id]?.name ?? c.id} ${words(c.action)}`).join(", ") : "no one on screen"}
                           {s.props.length > 0 && <span className="text-faint"> · {s.props.map((x) => words(x.id)).join(", ")}</span>}
                         </span>
-                        <span className="text-faint md:text-right">
+                        <span className="text-faint xl:text-right">
                           {words(s.camera)}
                           {s.lineIds.some((l) => revealAt.has(l)) && <span className="ml-2 font-semibold text-accent">reveal</span>}
                         </span>
@@ -155,6 +170,20 @@ export function StoryboardView({ initial }: { initial: ProjectDetail }) {
               ))}
             </div>
           </section>
+          <aside aria-label="Direct Claude" className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
+            <PromptBox
+              projectId={p.id}
+              scope="scenes"
+              focus={picked}
+              onClearFocus={() => setPicked([])}
+              jobs={active}
+              finishedId={lastFinished?.id}
+              onChanged={refresh}
+              onJump={jump}
+              examples="“More close-ups in loop 2”, “make S4 bigger”, “colder light at the end”"
+            />
+          </aside>
+          </div>
         </>
       )}
     </div>

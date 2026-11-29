@@ -14,5 +14,5 @@ export function kTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 }
 export function minutesLabel(m: number): string {
-  return m < 3 ? `${Math.round(m * 60)} s` : `${m} min`;
+  return m < 3 ? `${Math.round(m * 60)} s` : `${Math.round(m * 10) / 10} min`;
 }

@@ -1,5 +1,5 @@
 "use client";
-import { NARRATIVES } from "@studio/schema";
+import { countWords, NARRATIVES } from "@studio/schema";
 import Link from "next/link";
 import { use } from "react";
 import { StepHead } from "@/components/step-head";
@@ -16,10 +16,12 @@ export default function BriefPage({ params }: { params: Promise<{ id: string }> 
 
 function Brief({ id, p }: { id: string; p: ProjectDetail }) {
   const b = p.brief;
+  const mine = b.origin === "mine";
   const rows: [string, string][] = [
+    ["Script", mine ? `Your own${p.source ? `, ${countWords(p.source).toLocaleString("en-GB")} words, kept word for word` : ""}` : "Written by Claude from the sentence"],
     ["Narrative", NARRATIVES[b.narrative].label],
     ["Format", b.format === "reel" ? "Reel, vertical" : "YouTube, 16:9"],
-    ["Length", `${minutesLabel(b.minutes)}, about ${p.budget.toLocaleString("en-GB")} words at ${p.wpm} words a minute`],
+    ["Length", mine ? `About ${minutesLabel(b.minutes)} at ${p.wpm} words a minute, from your script` : `${minutesLabel(b.minutes)}, about ${p.budget.toLocaleString("en-GB")} words at ${p.wpm} words a minute`],
     ["Kind", b.factual ? "True story, fact-checked" : "Fiction"],
     ["Written", ago(b.createdAt)],
     ...(b.notes ? ([["Direction", b.notes]] as [string, string][]) : []),
@@ -30,7 +32,7 @@ function Brief({ id, p }: { id: string; p: ProjectDetail }) {
         <Link href="/new" className={button.secondary}>Start another story</Link>
       </StepHead>
       <section aria-labelledby="sentence-h" className="mt-12 max-w-3xl">
-        <h2 id="sentence-h" className="eyebrow text-faint">The sentence</h2>
+        <h2 id="sentence-h" className="eyebrow text-faint">{mine ? "Your script opens" : "The sentence"}</h2>
         <p className="mt-3 text-title font-semibold leading-tight">{b.sentence}</p>
         <dl className="mt-10 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-[8rem_1fr]">
           {rows.map(([k, v]) => (

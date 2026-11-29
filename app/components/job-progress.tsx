@@ -15,6 +15,9 @@ const STEP_WORDS: Record<string, string> = {
   regenerate: "Claude is drawing up new versions of the scene",
   beat: "Claude is writing the beat",
   fixscenes: "Claude is fixing the flagged scenes",
+  import: "Claude is laying out your script in lines, word for word",
+  revise: "Claude is working on your instruction",
+  revisescenes: "Claude is reworking the scenes",
 };
 
 /**

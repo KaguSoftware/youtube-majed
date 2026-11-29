@@ -5,7 +5,8 @@
  *   pnpm voice lighthouse --line L3.4           # retake one line with a new random seed
  *   pnpm voice lighthouse --line L3.4 --seed 7  # ... with this seed
  *   pnpm voice lighthouse --line L3.4 --energy 5
- *   options: --reference <wav>  --url http://127.0.0.1:8765
+ *   options: --reference <wav | builtin | clip:<file>.wav | kokoro:<name>>  --url http://127.0.0.1:8765
+ *   (without --reference: the project's pick, audio/voice-choice.json)
  *
  * The work is in voice-run.ts, shared with the app's voice step.
  */

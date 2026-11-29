@@ -1,6 +1,6 @@
 ---
 name: edit-scenes
-description: Fixes or adds individual shots in a finished stick-figure video - regenerates one scene from a note as 2-3 options, turns a beat described in plain words into shots plus any new narration line, or fixes a batch of flagged scenes - using only ids from the animation library it is given. Returns the step's JSON.
+description: Fixes or adds individual shots in a finished stick-figure video - regenerates one scene from a note as 2-3 options, turns a beat described in plain words into shots plus any new narration line, fixes a batch of flagged scenes, or carries out a plain-words instruction over the scenes - using only ids from the animation library it is given. Returns the step's JSON.
 ---
 
 # edit-scenes
@@ -116,10 +116,32 @@ same `sceneId` and the same `lineIds`, fixed according to its note.
   rest of the shot. Flagged scenes may be next to each other: keep them
   consistent with each other too.
 
+## step: revisescenes
+
+**Input:** instead of `around`, all of `scenes` (every shot of the video, with
+its `id` and `lineIds`) and all of `lines`; `focus` (scene ids Majed
+selected; `[]` means the whole video) and his `direction` in plain words
+("more close-ups in loop 2", "make scene S4 bigger", "it should feel colder
+at the end").
+
+**Return:** `scenes`: only the scenes you change, each `{sceneId, scene}` with
+the same `sceneId` and the same `lineIds`; and a one or two sentence `note`
+on what you changed and where.
+
+- You decide which scenes the direction touches; change as few as carry it
+  out well. With a `focus`, change only those scenes.
+- Never change which lines a scene covers, and never add or remove scenes:
+  the narration and the timing stay as they are.
+- Keep continuity with the scenes you leave alone (place, grade, positions,
+  screen direction), unless the direction is about changing them.
+- "Bigger" usually means a stronger camera move or framing, a bigger action
+  or expression, a reveal device, an overlay or a sound; "calmer" the
+  opposite. Use only ids from `library`.
+
 ## Checklist
 
 - [ ] Only ids from `library`, cast ids from `cast`, sfx tags from `sfx`.
-- [ ] Line coverage exactly as the step asks (same `lineIds`; for a beat,
+- [ ] Line coverage exactly as the step asks (same `lineIds` for fixscenes and revisescenes; for a beat,
       `newLineId` and/or lines from `canCover`, in order, none skipped).
 - [ ] Continuity with `around`: place, grade, positions, screen direction.
 - [ ] No moving camera repeated from the neighbour shots; transitions mostly
