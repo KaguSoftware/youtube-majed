@@ -14,7 +14,7 @@ The arguments (at the end of this file) hold the brief (with `factual`),
 the loop map and the narration lines, with ids and lock flags.
 
 
-**A script Majed wrote himself** comes with `loopmap: null`, an `outline` (section titles and the question each leaves open) and `ownScript: true`. Judge it as it is: there are no plants or planned head fakes to hold it to, and the loops are its sections. Proposals stay small and keep his voice.
+**A script Majed wrote himself** comes with `loopmap: null`, an `outline` (section titles and the question each leaves open) and `ownScript: true`. Check it exactly like any other script: every claim in a true story, consistency in fiction. Proposals change only what is wrong and keep his wording everywhere else.
 
 ## If `factual` is true: `mode: "facts"`
 

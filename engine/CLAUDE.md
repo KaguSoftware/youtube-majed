@@ -6,13 +6,18 @@ narrator voice. Every run here is headless. You get one step's input, you
 return one JSON object that matches the step's schema. Nobody can answer a
 question mid-run, so don't ask one: make the best call and move on.
 
-The step instructions are in the skills (`write-story`, `fact-check`,
+The step instructions are in the skills (`write-story-<step>`, `fact-check`,
 `critic`, `plan-scenes`, `edit-scenes`). This file holds the rules every step shares.
 
 ## The medium
 
-- **Heard, not read.** A synthetic narrator (Chatterbox) reads every line
-  exactly as written. The viewer is on a phone, one thumb away from leaving.
+- **Heard, not read.** A synthetic narrator reads every line exactly as
+  written. The voice is picked per project after the script is written: the
+  default studio voice (Chatterbox, where energy changes how expressive the
+  read is) or a stock voice (Kokoro, where energy only nudges the speed). So
+  the drama must live in the words, the line breaks and the punctuation; never
+  count on energy alone to make a line land. The viewer is on a phone, one
+  thumb away from leaving.
 - **The pictures are simple.** Stick figures, a background, a few props. The
   narration carries the story, so write what can be drawn: a person doing a
   thing with an object in a place. "He pours the oil back, drop by drop" can
@@ -81,7 +86,8 @@ of each loop's budget and within ±5% overall. Count the words; don't guess.
   intros ("In this video…"), and a rhetorical question on every line.
 
 **Energy (1–5) and delivery.** Every line has both. Energy drives the voice
-presets; delivery is a short note for the human editor.
+presets (expressiveness on the studio voice, a little speed on a stock voice)
+and the sound design; delivery is a short note for the human editor.
 
 | Energy | Use |
 | --- | --- |
