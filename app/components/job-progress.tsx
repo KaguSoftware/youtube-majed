@@ -61,7 +61,7 @@ export function JobProgress({ jobs, onCancel }: { jobs: Job[]; onCancel?: (job: 
                 <span className="font-semibold text-text">
                   <span aria-hidden className="mr-2 inline-block size-2 rounded-full bg-accent align-middle" />
                   {STEP_WORDS[step] ?? job.label}
-                  {s!.attempt > 1 && <span className="font-normal text-caution"> · retrying once, the first answer failed validation</span>}
+                  {s!.attempt > 1 && <span className="font-normal text-caution"> · retrying, the last answer failed validation</span>}
                 </span>
                 <span className="tabular shrink-0 text-muted">
                   {clock(elapsed)}

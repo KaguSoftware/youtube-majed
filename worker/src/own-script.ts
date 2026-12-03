@@ -2,7 +2,7 @@
  * "I have a script" (brief origin "mine"): Majed pastes a script he wrote, and
  * his words are kept exactly.
  *
- * One `claude -p` step (write-story, step: import) only lays the text out:
+ * One `claude -p` step (skill write-story-import) only lays the text out:
  * sections and breath-sized lines, with a suggested energy, delivery and beats
  * per line, plus a working title and a label and open question per section.
  * Code joins the lines back together and compares them with the pasted text

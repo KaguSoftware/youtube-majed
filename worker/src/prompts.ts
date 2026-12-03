@@ -6,7 +6,7 @@
  * principle 4): every answer is a proposal in projects/<id>/prompts.json,
  * accepted all at once or item by item.
  *
- *   script   step "revise" (write-story): changed, added and removed lines.
+ *   script   step "revise" (write-story-revise): changed, added and removed lines.
  *            Accepting an unlocked script edits the narration. A locked one:
  *            - no voice yet: the narration and script.json are rewritten;
  *            - voiced, no scenes: the same, and the Voice step re-voices only

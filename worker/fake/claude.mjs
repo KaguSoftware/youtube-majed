@@ -2,7 +2,7 @@
 /**
  * A stand-in for `claude -p` (port of legacy/pipeline/fake_claude.py). No
  * network, no account. Reads the prompt on stdin, works out the step from
- * its first line ("/write-story step: narration", "/fact-check", "/critic"),
+ * its first line ("/write-story-narration step: narration", "/fact-check", "/critic"),
  * builds an output from the step's actual input, and prints what the real CLI
  * prints with `--output-format json --json-schema`: a result with
  * `structured_output`.
@@ -32,7 +32,7 @@ const prompt = readFileSync(0, "utf8");
 const argv = process.argv.slice(2);
 const mode = process.env.FAKE_CLAUDE_MODE ?? "ok";
 const first = prompt.split("\n", 1)[0].trim();
-const step = /^\/(write-story|plan-scenes|edit-scenes) step:/.test(first) ? first.replace(/^\/[a-z-]+ step:\s*/, "") : first.slice(1);
+const step = /^\/(write-story(-[a-z]+)?|plan-scenes|edit-scenes) step:/.test(first) ? first.replace(/^\/[a-z-]+ step:\s*/, "") : first.slice(1);
 const inputText = prompt.slice(prompt.indexOf("Input:\n") + 7).split("\n\nYour previous answer")[0];
 const input = JSON.parse(inputText);
 const isRetry = prompt.includes("Your previous answer to this step was rejected");

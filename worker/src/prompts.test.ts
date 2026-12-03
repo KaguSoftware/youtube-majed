@@ -113,7 +113,7 @@ describe("bring your own script", () => {
       const again = await mine({ format: "reel" });
       const failed = await settle(again.data.job.id);
       expect(failed.status).toBe("failed");
-      expect(failed.error).toMatch(/word for word|validation twice/);
+      expect(failed.error).toMatch(/word for word|failed validation/);
       expect(readNarration(again.data.brief.id)).toBeUndefined();
     } finally {
       delete process.env.FAKE_CLAUDE_MODE;

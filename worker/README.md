@@ -21,7 +21,9 @@ Each run also:
   saved session;
 - has no tools, except the fact-check of a true story (`WebSearch`,
   `WebFetch`);
-- retries once if the output fails zod, sending the validator's errors back;
+- retries if the output fails zod (3 attempts in all, 2 for the opus custom
+  shot; `STUDIO_CLAUDE_ATTEMPTS` or `STUDIO_CLAUDE_ATTEMPTS_<STEP>` override),
+  sending the validator's errors and the rejected answer back to be fixed;
   a usage limit or sign-in problem is not retried;
 - keeps the prompt and the raw CLI result in `projects/<id>/runs/`.
 
@@ -296,7 +298,7 @@ storyboard) become a version of their own before the next edit.
 
 **Claude steps** (`src/edit-claude.ts`, skill `engine/.claude/skills/edit-scenes`):
 `regenerate`, `beat`, `fixscenes`, each one `claude -p` call through
-`src/call.ts` (zod, one retry with the errors, usage logged). Every draft
+`src/call.ts` (zod, retries with the errors, usage logged). Every draft
 shot goes through the storyboard step's code: id mapping (`normaliseShot`),
 reveal devices (`ensurePayoffs`), and the variety guard on the new or changed
 scenes only (camera repeats swapped, recent-video combos re-cameraed,
@@ -344,7 +346,7 @@ animation is small: the two proof Reels came out at 9 to 13 MB, under the plan's
 
 **Reel cut** (`src/reel-cut.ts`, skill `engine/.claude/skills/reel-cut`, step
 `reelcut`). One `claude -p` call, zod-checked, usage logged under the long
-video, one retry with the errors:
+video, retries with the errors:
 
 1. Input: the loop map with the critic's scores per loop, every line with its
    id, text, energy, beats and the seconds it takes to speak, the scenes.

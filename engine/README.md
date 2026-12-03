@@ -14,8 +14,10 @@ writing stories).
 
 - `CLAUDE.md`: the retention loop, the length budget, the voice rules and the
   id conventions every step shares.
-- `.claude/skills/write-story`: master loop options → loop map → narration,
-  as separate steps, plus "rewrite these lines with a direction".
+- `.claude/skills/write-story-<step>`: one skill per writing step, so each
+  run reads only its own instructions: `options` → `loopmap` → `narration`,
+  plus `rewrite` (these lines, with a direction), `import` (lay out Majed's own
+  script) and `revise` (a plain-words instruction over the script).
 - `.claude/skills/fact-check`: web-searched fact check (true stories) or
   internal consistency check (fiction).
 - `.claude/skills/critic`: retention scores per loop, the weakest three

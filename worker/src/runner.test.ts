@@ -2,7 +2,7 @@ import { ENGINE_DIR, storyPaths, writeJson } from "@studio/project";
 import { NarrationFile, ValidationError } from "@studio/schema";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { callStep } from "./call";
+import { callStep, maxAttempts, promptFor } from "./call";
 import { ClaudeError, ClaudeGate, childEnv, runClaude } from "./claude";
 import { BusyError, acquire } from "./lock";
 import { createProject, generateOptions, pickOption, readNarration, writeStory } from "./story";
@@ -11,7 +11,7 @@ import { readUsage } from "./usage";
 
 const env = useFakeClaude();
 const schema = readFileSync(`${ENGINE_DIR}/schemas/options.json`, "utf8");
-const optionsPrompt = `/write-story step: options\n\nInput:\n${JSON.stringify({ brief: { wordBudget: 1200 } })}`;
+const optionsPrompt = `/write-story-options step: options\n\nInput:\n${JSON.stringify({ brief: { wordBudget: 1200 } })}`;
 
 beforeEach(() => {
   env.reset();
@@ -121,11 +121,42 @@ describe("callStep", () => {
     expect(usage[0]!.error).toMatch(/unexpected/);
   });
 
-  it("gives up after a second invalid answer with the errors", async () => {
+  it("gives up after the third invalid answer with the errors", async () => {
     const b = brief();
     process.env.FAKE_CLAUDE_MODE = "invalid";
-    await expect(callStep({ project: b.id, step: "options", input: {} })).rejects.toThrow(ValidationError);
-    expect(env.calls()).toHaveLength(2);
+    await expect(callStep({ project: b.id, step: "options", input: {} })).rejects.toThrow(/failed validation 3 times/);
+    expect(env.calls().map((c) => c.isRetry)).toEqual([false, true, true]);
+  });
+
+  it("caps the attempts with STUDIO_CLAUDE_ATTEMPTS", async () => {
+    const b = brief();
+    process.env.FAKE_CLAUDE_MODE = "invalid";
+    process.env.STUDIO_CLAUDE_ATTEMPTS = "2";
+    try {
+      await expect(callStep({ project: b.id, step: "options", input: {} })).rejects.toThrow(ValidationError);
+      expect(env.calls()).toHaveLength(2);
+    } finally {
+      delete process.env.STUDIO_CLAUDE_ATTEMPTS;
+    }
+  });
+
+  it("sends the rejected answer back with the errors, and reads one skill per writing step", () => {
+    const first = promptFor("narration", { brief: { wordBudget: 210 } });
+    expect(first.split("\n", 1)[0]).toBe("/write-story-narration step: narration");
+    expect(first).toContain('\n  "brief": {');
+    const retry = promptFor("narration", { brief: {} }, { errors: ["loops: too short"], previous: { loops: [] } });
+    expect(retry).toContain("- loops: too short");
+    expect(retry).toContain('The rejected answer:\n{\n  "loops": []\n}');
+    expect(promptFor("critic", {}).split("\n", 1)[0]).toBe("/critic");
+    expect(promptFor("storyboard", {}).split("\n", 1)[0]).toBe("/plan-scenes step: storyboard");
+  });
+
+  it("gives the opus custom shot fewer attempts, and lets env override", () => {
+    expect(maxAttempts("narration", {})).toBe(3);
+    expect(maxAttempts("customshot", {})).toBe(2);
+    expect(maxAttempts("narration", { STUDIO_CLAUDE_ATTEMPTS: "4" })).toBe(4);
+    expect(maxAttempts("narration", { STUDIO_CLAUDE_ATTEMPTS: "4", STUDIO_CLAUDE_ATTEMPTS_NARRATION: "1" })).toBe(1);
+    expect(maxAttempts("narration", { STUDIO_CLAUDE_ATTEMPTS: "99" })).toBe(5);
   });
 
   it("does not retry a usage limit", async () => {
