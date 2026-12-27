@@ -22,6 +22,11 @@ LOGS="$HOME/Library/Logs/Studio"
 UID_N="$(id -u)"
 WORKER=com.studio.worker
 AUDIO=com.studio.audio
+# On Apple GPUs PyTorch keeps the memory a voice line used instead of reusing it: about 14 GB held after 12
+# lines, of which 3 GB is in use, and then the Mac swaps. The low watermark makes it reuse that memory above
+# about 6 GB, at the same speed. It is a share of the GPU's limit (about 3/4 of the RAM), so it follows the RAM.
+RAM_GB="$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 ))"
+MPS_LOW_WATERMARK="${PYTORCH_MPS_LOW_WATERMARK_RATIO:-$(LC_ALL=C awk -v r="$RAM_GB" 'BEGIN { x = r > 0 ? 7.2 / r : 1; if (x > 1) x = 1; printf "%.2f", x }')}"
 SITE="https://youtube-majed.vercel.app"
 PATH_FOR_AGENTS="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -30,7 +35,7 @@ need() { command -v "$1" >/dev/null 2>&1; }
 
 xml() { local s="$1"; s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"; printf '%s' "$s"; }
 
-# plist <label> <workdir> <log> <program> [args...]
+# plist <label> <workdir> <log> <program> [args...]   (EXTRA_ENV="NAME=value ..." adds environment variables)
 plist() {
   local label="$1" dir="$2" log="$3"; shift 3
   {
@@ -50,6 +55,7 @@ EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$(xml "$PATH_FOR_AGENTS")</string>
+$(for kv in ${EXTRA_ENV:-}; do printf '    <key>%s</key><string>%s</string>\n' "$(xml "${kv%%=*}")" "$(xml "${kv#*=}")"; done)
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -69,7 +75,8 @@ write_agents() {
   pnpm="$(command -v pnpm)" || { echo "pnpm not found: run scripts/helper.sh setup"; exit 1; }
   uv="$(command -v uv)" || { echo "uv not found: run scripts/helper.sh setup"; exit 1; }
   plist "$WORKER" "$REPO" "$LOGS/worker.log" "$pnpm" --filter @studio/worker start
-  plist "$AUDIO" "$REPO/audio" "$LOGS/audio.log" "$uv" run --no-sync python -m studio_audio.server
+  EXTRA_ENV="PYTORCH_MPS_LOW_WATERMARK_RATIO=$MPS_LOW_WATERMARK" \
+    plist "$AUDIO" "$REPO/audio" "$LOGS/audio.log" "$uv" run --no-sync python -m studio_audio.server
 }
 
 loaded() { launchctl print "gui/$UID_N/$1" >/dev/null 2>&1; }
@@ -77,9 +84,13 @@ loaded() { launchctl print "gui/$UID_N/$1" >/dev/null 2>&1; }
 start() {
   write_agents
   for label in "$AUDIO" "$WORKER"; do
-    if loaded "$label"; then launchctl kickstart -k "gui/$UID_N/$label"
+    if loaded "$label"; then
+      # bootout and bootstrap again: kickstart would keep the old plist's settings
+      launchctl bootout "gui/$UID_N/$label" || true
+      for _ in $(seq 1 60); do loaded "$label" || break; sleep 0.5; done
+    fi
     # launchd may still be tearing down a service that was just stopped: one retry
-    else launchctl bootstrap "gui/$UID_N" "$AGENTS/$label.plist" 2>/dev/null || { sleep 2; launchctl bootstrap "gui/$UID_N" "$AGENTS/$label.plist"; }; fi
+    launchctl bootstrap "gui/$UID_N" "$AGENTS/$label.plist" 2>/dev/null || { sleep 2; launchctl bootstrap "gui/$UID_N" "$AGENTS/$label.plist"; }
   done
   say "Waiting for the worker..."
   for _ in $(seq 1 60); do
