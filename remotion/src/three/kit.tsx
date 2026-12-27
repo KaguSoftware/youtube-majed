@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import * as THREE from "three";
+import { Smooth, smoothGeometry, smoothMaterial } from "./smooth";
 import { rand } from "./world";
 
 /**
@@ -91,6 +92,7 @@ export const G = {
         p.setXYZ(i, p.getX(i) * s, p.getY(i) * s * 0.8, p.getZ(i) * s);
       }
       g.computeVertexNormals();
+      g.userData.keepShape = true;
       return g;
     }),
   /** A ground patch with gentle low-poly bumps (grass, sand, snow). */
@@ -156,7 +158,13 @@ function inkMat(ink: InkStyle): THREE.MeshBasicMaterial {
 
 /** A mesh in one line: geometry, material, position, rotation (radians), scale. Casts and receives shadows by default; inside <Ink> it is outlined. */
 export function M({ g, m, p, r, s, cast = true, receive = true, children }: MeshProps) {
-  const ink = useContext(InkContext);
+  const smooth = useContext(Smooth);
+  const outline = useContext(InkContext);
+  const ink = smooth ? null : outline;
+  if (smooth) {
+    g = smoothGeometry(g);
+    m = smoothMaterial(m);
+  }
   return (
     <mesh geometry={g} material={m} position={p} rotation={r} scale={s} castShadow={cast} receiveShadow={receive}>
       {ink && <mesh geometry={g} material={inkMat(ink)} />}

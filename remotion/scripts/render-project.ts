@@ -44,7 +44,7 @@ const die = (m: string): never => {
 
 const VALUE_FLAGS = ["profile", "track", "scenes", "out", "concurrency", "frames", "stills", "stills-dir", "style"].map((f) => `--${f}`);
 const id = args.find((a, i) => !a.startsWith("--") && !VALUE_FLAGS.includes(args[i - 1] ?? ""));
-if (!id) die("usage: pnpm render:project <id> [--profile preview|final|reel] [--track mix|narration] [--scenes <file>] [--out name.mp4] [--concurrency N] [--frames a-b] [--stills f,f --stills-dir dir] [--no-video] [--style stick|low_poly] [--json]");
+if (!id) die("usage: pnpm render:project <id> [--profile preview|final|reel] [--track mix|narration] [--scenes <file>] [--out name.mp4] [--concurrency N] [--frames a-b] [--stills f,f --stills-dir dir] [--no-video] [--style stick|low_poly|smooth_3d] [--json]");
 const projectId = id!;
 const profileName = arg("profile") ?? "preview";
 const profile = PROFILES[profileName];

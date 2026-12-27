@@ -431,6 +431,7 @@ export function idsOf<S extends CatalogueSection>(section: S): (keyof (typeof CA
 export const ART_STYLES = {
   stick: { description: "2D stick figures on flat vector scenery. The default." },
   low_poly: { description: "3D low-poly figures and sets (Three.js). A scene using anything without a 3D version is drawn as stick instead, and flagged." },
+  smooth_3d: { description: "The same 3D figures and sets as low_poly, with rounded shapes, smooth shading and no ink lines. Same fallback to stick." },
 } as const satisfies Record<string, Entry>;
 
 export type ArtStyleId = keyof typeof ART_STYLES;

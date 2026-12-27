@@ -24,7 +24,7 @@ for scale or multi-tenancy.
 - The library catalogue (`packages/schema/src/catalogue.ts`) is the only list
   of ids that scene JSON may use. Adding a library item means adding it there
   and implementing it in `remotion/`; TypeScript enforces that the two match.
-- Art style: `stick` or `low_poly` per scene file, overridable per scene (`packages/schema/src/style.ts`).
+- Art style: `stick`, `low_poly` or `smooth_3d` per scene file, overridable per scene (`packages/schema/src/style.ts`).
   `LOW_POLY` in catalogue.ts lists what has a 3D version (`remotion/src/three/`); anything else falls back
   to stick for that scene. Never commit licensed 3D sources (`assets/3d/` is gitignored).
 - Scenes carry no timing. Timing comes from word timestamps (Phase 1+), or

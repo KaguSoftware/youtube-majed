@@ -9,5 +9,6 @@ import { SceneView3D } from "./SceneView3D";
  * function the segment planner and the render scripts use.
  */
 export function StyledScene({ file, scene, cast, frames }: { file: Pick<SceneFile, "artStyle">; scene: Scene; cast: Record<string, CastMember>; frames: number }) {
-  return sceneStyle(file, scene).drawn === "low_poly" ? <SceneView3D scene={scene} cast={cast} frames={frames} /> : <SceneView scene={scene} cast={cast} frames={frames} />;
+  const { drawn } = sceneStyle(file, scene);
+  return drawn !== "stick" ? <SceneView3D scene={scene} cast={cast} frames={frames} smooth={drawn === "smooth_3d"} /> : <SceneView scene={scene} cast={cast} frames={frames} />;
 }

@@ -17,6 +17,7 @@ import { tweakOf } from "./actions3d";
 import { CameraRig, camPose } from "./camera3d";
 import { Figure3D } from "./Figure3D";
 import { G, Ink, flat } from "./kit";
+import { Smooth } from "./smooth";
 import { Fx3D } from "./fx3d";
 import { Lights, lightRig } from "./lighting";
 import { look3d } from "./looks3d";
@@ -35,12 +36,12 @@ import { PX, RAD, wx } from "./world";
  * the grade's wash and vignette over the top as in 2D.
  */
 
-type Props = { scene: Scene; cast: Record<string, CastMember>; frames: number };
+type Props = { scene: Scene; cast: Record<string, CastMember>; frames: number; smooth?: boolean };
 
 /** The figure's turn about y: facing right is +x, turned `turn` degrees toward the camera. */
 const yawOf = (facing: 1 | -1, turn: number) => facing * (90 - turn) * RAD;
 
-export function SceneView3D({ scene, cast, frames }: Props) {
+export function SceneView3D({ scene, cast, frames, smooth = false }: Props) {
   const frame = useCurrentFrame();
   const view = useView();
   const gid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -88,11 +89,13 @@ export function SceneView3D({ scene, cast, frames }: Props) {
             gl.toneMappingExposure = 1.05;
           }}
         >
+          <Smooth.Provider value={smooth}>
           <CameraRig pose={pose} aspect={view.width / view.height} />
           <Lights rig={light} frame={frame} flicker={grade.flicker} />
           <set.Set tod={tod} grade={scene.grade} frame={frame} light={light} />
           {props.map((p) => p.node)}
           {figures.map((f) => f.node)}
+          </Smooth.Provider>
         </ThreeCanvas>
       </AbsoluteFill>
       <GradeOverlay grade={scene.grade} interior={interior} />

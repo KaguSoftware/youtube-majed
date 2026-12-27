@@ -36,7 +36,7 @@ const arg = (name: string) => (args.includes(`--${name}`) ? args[args.indexOf(`-
 const json = args.includes("--json");
 const say = (m: string) => (json ? process.stderr.write(m + "\n") : console.log(m));
 const id = args.find((a, i) => !a.startsWith("--") && !["--profile", "--frames", "--style"].includes(args[i - 1] ?? ""));
-if (!id) throw new Error("usage: pnpm compare-renders <id> [--profile preview|final|lossless] [--frames a-b] [--style stick|low_poly] [--json]");
+if (!id) throw new Error("usage: pnpm compare-renders <id> [--profile preview|final|lossless] [--frames a-b] [--style stick|low_poly|smooth_3d] [--json]");
 const style = styleArg(args);
 const profileArg = arg("profile") ?? "preview";
 if (!isProfileName(profileArg)) throw new Error(`unknown profile ${profileArg}`);

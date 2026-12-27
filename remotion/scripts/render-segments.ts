@@ -50,7 +50,7 @@ const die = (m: string): never => {
 
 const VALUE_FLAGS = ["profile", "out", "concurrency", "frames", "style"].map((f) => `--${f}`);
 const id = args.find((a, i) => !a.startsWith("--") && !VALUE_FLAGS.includes(args[i - 1] ?? ""));
-if (!id) die("usage: pnpm render:segments <id> [--profile preview|final|reel|lossless] [--out file.mp4] [--concurrency N] [--frames a-b] [--plan] [--style stick|low_poly] [--json]");
+if (!id) die("usage: pnpm render:segments <id> [--profile preview|final|reel|lossless] [--out file.mp4] [--concurrency N] [--frames a-b] [--plan] [--style stick|low_poly|smooth_3d] [--json]");
 const projectId = id!;
 const profileArg = arg("profile") ?? "preview";
 if (!isProfileName(profileArg)) die(`Unknown profile "${profileArg}". Use: ${Object.keys(SEGMENT_PROFILES).join(", ")}`);

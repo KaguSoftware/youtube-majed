@@ -1,7 +1,7 @@
 /**
  * Art style for the render scripts (docs/PLAN.md section 6; packages/schema style.ts).
  *
- * - `--style stick|low_poly` draws a project in another style than its scene file asks for, without editing it:
+ * - `--style stick|low_poly|smooth_3d` draws a project in another style than its scene file asks for, without editing it:
  *   the override is applied to the scene file the composition reads (public/projects/<id>/scenes.json) and to the
  *   project the segment planner keys, so the cache keeps the two styles apart.
  * - The GL backend: `angle` (Remotion's recommendation for Three.js on a desktop Mac) as soon as one scene is drawn
@@ -33,7 +33,7 @@ export function stageScenes(raw: unknown, to: string) {
 }
 
 export function glFor(project: Project): "angle" | null {
-  return project.scenes.scenes.some((s) => sceneStyle(project.scenes, s).drawn === "low_poly") ? "angle" : null;
+  return project.scenes.scenes.some((s) => sceneStyle(project.scenes, s).drawn !== "stick") ? "angle" : null;
 }
 
 /** One line for people, one JSON event for the worker. Nothing when the project is all stick. */

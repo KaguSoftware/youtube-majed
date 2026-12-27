@@ -2,7 +2,7 @@
  * Renders a sample with one of the export profiles from docs/PLAN.md section 9.
  *   pnpm render                      # lighthouse, final 1080p → renders/lighthouse-v1.mp4
  *   pnpm render:preview              # lighthouse, 720p preview → renders/lighthouse-preview.mp4
- *   tsx scripts/render.ts <sample> --profile final|preview [--out name.mp4] [--style stick|low_poly]
+ *   tsx scripts/render.ts <sample> --profile final|preview [--out name.mp4] [--style stick|low_poly|smooth_3d]
  *
  * Validates first and stops with readable errors if a scene file is wrong.
  */

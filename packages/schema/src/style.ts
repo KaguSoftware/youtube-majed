@@ -34,9 +34,9 @@ export type SceneStyle = { chosen: ArtStyleId; drawn: ArtStyleId; gaps: string[]
 /** The style a scene is actually drawn in, after the fallback, and why it fell back. */
 export function sceneStyle(file: Pick<SceneFile, "artStyle">, scene: Scene): SceneStyle {
   const chosen = chosenStyle(file, scene);
-  if (chosen !== "low_poly") return { chosen, drawn: chosen, gaps: [] };
+  if (chosen === "stick") return { chosen, drawn: chosen, gaps: [] };
   const gaps = lowPolyGaps(scene);
-  return { chosen, drawn: gaps.length ? "stick" : "low_poly", gaps };
+  return { chosen, drawn: gaps.length ? "stick" : chosen, gaps };
 }
 
 export type StyleReport = {
@@ -56,7 +56,7 @@ export function styleReport(file: Pick<SceneFile, "artStyle" | "scenes">): Style
   let lowPoly = 0;
   for (const scene of file.scenes) {
     const s = sceneStyle(file, scene);
-    if (s.chosen !== "low_poly") continue;
+    if (s.chosen === "stick") continue;
     lowPoly++;
     if (!s.gaps.length) continue;
     fellBack.push({ sceneId: scene.id, gaps: s.gaps });
